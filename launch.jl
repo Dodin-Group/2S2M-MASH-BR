@@ -1,0 +1,157 @@
+"""Dynamics preparations in paper order: FC BR, FC MASH, radiative BR, radiative MASH.
+
+BR launches return a density matrix and its diagonal in the retained vibronic
+basis. MASH launches fill a trajectory and return its population/coherence
+weights. Nuclear coordinates are x and phi, with the phonon coordinates after
+them. Molecular energies are in eV and the propagation uses hbar = 1.
+"""
+module Launch
+using LinearAlgebra, Random
+using ..TwoStateTwoMode:
+    TwoStateTwoModeParams, VibronicBasis, quantum_runtime, molecular_terms, wrapped_phi
+using ..Settings: StudyConfig
+using ..Bath: MolecularBath
+using ..Bath.MASH: sample_spin, refresh!, diab_to_ad, initial_weights
+
+export fc_initial_density,
+    ground_initial_density, fc_launch_mash!, radiative_launch_mash!, sample_launch!
+
+# 1. FC BR: place the Gaussian on diabatic S1 and project into the retained basis.
+
+"FC vacuum widths: dimensionless x and the harmonic expansion of the S0 torsion."
+function franck_condon_widths(params::TwoStateTwoModeParams)
+    omega_phi = sqrt(params.W0 / (2params.mass_phi))
+    (sigma_qx = sqrt(0.5), sigma_qphi = sqrt(1 / (2params.mass_phi*omega_phi)))
+end
+
+function fc_launch_br(runtime)
+    widths = franck_condon_widths(runtime.params)
+    x_amp = @. exp(-(runtime.x^2) / (4.0 * widths.sigma_qx^2))
+    phi_signed = wrapped_phi.(runtime.phi)
+    phi_amp = @. exp(-(phi_signed^2) / (4.0 * widths.sigma_qphi^2))
+    packet_2d = x_amp .* transpose(phi_amp)
+    packet = vec(permutedims(packet_2d, (2, 1)))
+    norm_packet = norm(packet)
+    # A packet underflowing to zero cannot be normalised on the DVR grid.
+    norm_packet > 0 || error("Constructed Franck-Condon packet has zero norm.")
+    packet ./= norm_packet
+    c = ComplexF64.(vec(transpose(packet) * runtime.psi1))
+    norm_c = sqrt(sum(abs2, c))
+    # Projection may eliminate a packet outside the retained manifold. Do not
+    # divide by zero and manufacture a density from that absent state.
+    norm_c > 0 || error("Franck-Condon launch projects to zero in the retained eigenbasis.")
+    c ./= norm_c
+    return (; rho = c*c', p = abs2.(c))
+end
+
+"Return the normalised FC density and populations in the retained vibronic basis."
+function fc_initial_density(config::StudyConfig, basis::VibronicBasis)
+    runtime = quantum_runtime(config, basis)
+    return fc_launch_br(runtime)
+end
+
+# 2. FC MASH: sample the nuclear Wigner distribution and prepare diabatic S1.
+
+"""Fill traj with an FC sample and return (w_pop,w_coh), advancing rng.
+
+The molecular Gaussian has minimum-uncertainty coordinate/momentum widths.
+Phonons and the auxiliary spin are sampled below. The electronic S1 projector
+is recovered by averaging the preparation-weighted estimators over the spins,
+not by treating each sampled spin as the prepared electronic state.
+"""
+function fc_launch_mash!(traj, m::MolecularBath, rng)
+    g = ground_widths(m)
+    traj.q[1] = randn(rng)*sqrt(0.5)
+    traj.p[1] = randn(rng)*sqrt(0.5)
+    traj.q[2] = randn(rng)*g.qphi
+    traj.p[2] = randn(rng)*g.pphi
+    sample_bath_and_spin!(traj, m, rng)
+    bloch = diab_to_ad((0.0, 0.0, -1.0), traj.diabatic_half_gap, traj.diabatic_coupling)
+    initial_weights(traj.spin, bloch)
+end
+
+# 3. Radiative BR: start in the retained optical-ground eigenstate.
+
+"""Return the optical-ground projector |g><g| and its diagonal populations.
+
+This coupled vibronic eigenstate is not pure diabatic S0. bath.jl separately
+removes its row and column from the phonon coupling operators, making this
+reference stationary without light. scripts/run_quantum.jl subtracts the ground
+reference for response maps and projects it out for excited-state conditioning.
+"""
+function ground_initial_density(basis::VibronicBasis, ground_index::Int = 1)
+    nstates = length(basis.energies)
+
+    rho = zeros(ComplexF64, nstates, nstates)
+    rho[ground_index, ground_index] = 1.0
+    populations = zeros(Float64, nstates)
+    populations[ground_index] = 1.0
+    return (; rho, p = populations)
+end
+
+# 4. Radiative MASH: sample the analytic lower-surface vacuum before optical action.
+
+"""Coordinate/momentum vacuum widths from the bare lower-surface cis Hessian.
+
+This analytic preparation is DVR independent. Its x width differs from FC,
+while the harmonic torsional widths coincide.
+"""
+function ground_widths(m)
+    # This is the radiative lower-surface vacuum, not the diabatic FC x width.
+    # Figure 3 independently re-derives it in operator_reference_packets.
+    gap=m.E1-m.E0
+    kx=m.omega_x-2m.lambda^2/gap
+    kphi=m.W0/2
+    wx=sqrt(kx/m.mass[1])
+    wp=sqrt(kphi/m.mass[2])
+    (
+        qx = sqrt(1/(2m.mass[1]*wx)),
+        px = sqrt(m.mass[1]*wx/2),
+        qphi = sqrt(1/(2m.mass[2]*wp)),
+        pphi = sqrt(m.mass[2]*wp/2),
+    )
+end
+
+"""Fill traj with a radiative ground sample and return (w_pop,w_coh), advancing rng.
+
+The electronic input is the lower bare molecular adiabatic projector, rotated
+to the bath-dressed basis used by the trajectory. The nuclear harmonic vacuum
+is not BR's lowest coupled vibronic eigenstate. These are pre-excitation weights.
+The later paired optical gain/loss insertion is Bath.source_weights in bath.jl,
+called at the sampled source midpoint by scripts/mash_collect.jl.
+"""
+function radiative_launch_mash!(traj, m::MolecularBath, rng)
+    g = ground_widths(m)
+    traj.q[1] = randn(rng)*g.qx
+    traj.p[1] = randn(rng)*g.px
+    traj.q[2] = randn(rng)*g.qphi
+    traj.p[2] = randn(rng)*g.pphi
+    sample_bath_and_spin!(traj, m, rng)
+    k, d = molecular_terms(m, traj.q)
+    r = hypot(k, d)
+    bloch = diab_to_ad((-d/r, 0.0, -k/r), traj.diabatic_half_gap, traj.diabatic_coupling)
+    initial_weights(traj.spin, bloch)
+end
+
+# Shared sampling keeps the random-draw order identical for both preparations.
+
+"""Sample thermal phonon Wigner coordinates/momenta and a uniform spin.
+Refresh the electronic Hamiltonian, its gradients and the NAC vector in traj.
+"""
+function sample_bath_and_spin!(traj, m::MolecularBath, rng)
+    @inbounds for j = 3:length(traj.q)
+        thermal=0.5/tanh(m.beta*m.omega[j]/2)
+        traj.q[j]=randn(rng)*sqrt(thermal/m.omega[j])
+        traj.p[j]=randn(rng)*sqrt(thermal*m.omega[j])
+    end
+    traj.spin=sample_spin(rng)
+    refresh!(traj, m)
+    nothing
+end
+
+"Fill a :fc or :rad trajectory and return its preparation weights for the driver."
+function sample_launch!(traj, m::MolecularBath, rng, kind)
+    kind == :fc ? fc_launch_mash!(traj, m, rng) : radiative_launch_mash!(traj, m, rng)
+end
+
+end

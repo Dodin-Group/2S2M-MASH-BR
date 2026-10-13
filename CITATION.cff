@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "Please cite this code and the accompanying study when using these calculations."
+type: software
+title: "2S2M MASH-BR"
+version: 0.1.0
+license: MIT
+authors:
+  - family-names: Chowdhury
+    given-names: Farhan T.
+  - family-names: Dodin
+    given-names: Amro
+abstract: >-
+  Code for Secularisation Distorts Early-Time Wavepacket Structure in
+  Nonadiabatic Dynamics Underlying Retinal Photophysics.
