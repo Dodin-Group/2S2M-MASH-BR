@@ -53,14 +53,13 @@ TwoStateTwoMode.jl
        (discretised baths)                               |
          `------------------------------> MASH ----------+
                                                          |
-                                  Franck-Condon and incoherent radiation results
+                                  Franck-Condon and incoherent radiation
                                              /                       \
+                                  Coordinate Densities         Vibronic operators
+                                       and Yields            (MASH: inverse Wigner)
+                                            |                         |
                                             v                         v
-                             Coordinate Densities and Yields   Vibronic operators
-                                            |                  (MASH: inverse Wigner)
-                                            v                         |
-                                      Figures 2 and 4                 v
-                                                              Operator Comparison
+                                      Figures 2 and 4         Operator Comparison
                                                                       |
                                                                       v
                                                                    Figure 5
