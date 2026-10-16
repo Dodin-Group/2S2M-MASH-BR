@@ -49,8 +49,8 @@ TwoStateTwoMode.jl
   |                                                      |
   `--> Forces                                            |
          |                                               |
-       bath.jl + launch.jl                                |
-       (discretised baths)                                |
+       bath.jl + launch.jl                               |
+       (discretised baths)                               |
          `------------------------------> MASH ----------+
                                                          |
                                   Franck-Condon and incoherent radiation results
@@ -90,7 +90,7 @@ Each figure runs its required calculations automatically.
 | 2 | Franck-Condon dynamics and yields | [reproduce_figure2.jl](figures/reproduce_figure2.jl) | [plot_figure2.py](plotters/plot_figure2.py) |
 | 3 | Dynamics-independent operator-action validation | [reproduce_figure3.jl](figures/reproduce_figure3.jl) | [plot_figure3.py](plotters/plot_figure3.py) |
 | 4 | Incoherent-radiation dynamics and yields | [reproduce_figure4.jl](figures/reproduce_figure4.jl) | [plot_figure4.py](plotters/plot_figure4.py) |
-| 5 | Complete vibronic operator comparison | [reproduce_figure5.jl](figures/reproduce_figure5.jl) | [plot_figure5.py](plotters/plot_figure5.py) |
+| 5 | Vibronic operator comparison | [reproduce_figure5.jl](figures/reproduce_figure5.jl) | [plot_figure5.py](plotters/plot_figure5.py) |
 
 ```sh
 # Figure 4 with four snapshots and yields through 125 fs.
@@ -153,5 +153,5 @@ MASH_BR_RUN_ROOT="$PWD/runs/a3" julia --project=. scripts/readout.jl \
 
 ## License
 
-[MIT](LICENSE). Farhan T. Chowdhury and Amro Dodin.
+[CC BY-NC 4.0](LICENSE). Farhan T. Chowdhury and Amro Dodin.
 Citation metadata are in [CITATION.cff](CITATION.cff).

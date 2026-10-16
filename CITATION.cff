@@ -3,7 +3,7 @@ message: "Please cite this code and the accompanying study when using these calc
 type: software
 title: "2S2M MASH-BR"
 version: 0.1.0
-license: MIT
+license: CC-BY-NC-4.0
 authors:
   - family-names: Chowdhury
     given-names: Farhan T.
