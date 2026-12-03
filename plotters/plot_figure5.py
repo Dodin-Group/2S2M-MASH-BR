@@ -1,188 +1,458 @@
 #!/usr/bin/env python3
-"""Render FC/radiation superfidelity-derived distances already computed in Julia."""
+"""Render the linearised operator-action comparison prepared in Julia.
 
-from __future__ import annotations
+Both rows represent the same five operators, including the reference states.
+The 1 fs factor scales increments and is not a propagated snapshot time.
+"""
 
-import argparse
 from pathlib import Path
-from display import latex_style
+import os
+from display import coordinate_extent, latex_style
 
-import matplotlib
+import matplotlib as mpl
 
-matplotlib.use("Agg")
+mpl.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.lines import Line2D
 import numpy as np
-
-
-PAIRS = (
-    ("MASH_PSBR", r"MASH \& PSBR", "#7B3294", "-"),
-    ("MASH_SBR", r"MASH \& SBR", "#D95F02", "-"),
-    ("PSBR_SBR", r"PSBR \& SBR", "#007C91", "-"),
+from matplotlib.colors import (
+    ListedColormap,
+    LogNorm,
+    Normalize,
 )
-STEM = "Figure5_operator_discrepancy"
+from matplotlib.ticker import FuncFormatter
 
 
-def setup_style() -> None:
-    latex_style(
-        {
-            "text.latex.preamble": r"\usepackage{amsmath,amssymb}",
-            "font.family": "serif",
-            "font.serif": ["Computer Modern Roman", "CMU Serif", "DejaVu Serif"],
-            "mathtext.fontset": "cm",
-            "font.size": 10.0,
-            "axes.labelsize": 10.83,
-            "axes.titlesize": 12.63,
-            "xtick.labelsize": 9.93,
-            "ytick.labelsize": 9.93,
-            "legend.fontsize": 8.12,
-            "axes.linewidth": 0.9,
-            "xtick.direction": "in",
-            "ytick.direction": "in",
-            "xtick.top": True,
-            "ytick.right": True,
-            "figure.facecolor": "white",
-            "savefig.facecolor": "white",
-            "savefig.dpi": 300,
-        }
-    )
-
-
-def tick_spacing(end_time: float) -> float:
-    target = end_time / 5.0
-    scale = 10.0 ** np.floor(np.log10(target))
-    choices = scale * np.asarray([1.0, 2.0, 2.5, 5.0, 10.0])
-    return float(choices[np.argmin(np.abs(choices - target))])
-
-
-def draw_panel(
-    axis,
-    times,
-    curves,
-    end_time,
-    title,
-    y_limit,
-    start_time=0.0,
-):
-    for key, label, color, style in PAIRS:
-        axis.plot(
-            times,
-            curves[key],
-            color=color,
-            linewidth=1.6,
-            linestyle=style,
-            marker="o" if len(times) == 1 else None,
-            label=label,
-        )
-    axis.set_xlim(start_time if start_time < end_time else 0.0, end_time)
-    axis.set_ylim(0.0, y_limit)
-    spacing = tick_spacing(end_time)
-    ticks = np.arange(0.0, end_time + 0.5 * spacing, spacing)
-    axis.set_xticks(ticks[(ticks >= start_time) & (ticks <= end_time)])
-    axis.set_yticks(np.linspace(0.0, y_limit / 1.02, 6))
-    axis.set_xlabel(r"$t$ (fs)")
-    axis.set_title(title, pad=5.0)
-
-
-def render(
-    output_dir,
-    fc_times,
-    fc_curves,
-    radiation_times,
-    radiation_curves,
-    fc_end_time,
-    radiation_end_time,
-    y_limit,
-):
-    setup_style()
-    figure, axes = plt.subplots(
-        1,
-        2,
-        figsize=(532.135 / 72.0, 217.887 / 72.0),
-        sharey=True,
-        constrained_layout=False,
-        gridspec_kw={"wspace": 0.08},
-    )
-    draw_panel(axes[0], fc_times, fc_curves, fc_end_time, "FC", y_limit)
-    draw_panel(
-        axes[1],
-        radiation_times,
-        radiation_curves,
-        radiation_end_time,
-        "Incoherent Radiation",
-        y_limit,
-        start_time=float(radiation_times[0]),
-    )
-
-    axes[0].set_ylabel(r"$C'(\widetilde{\rho}_A,\widetilde{\rho}_B)=\sqrt{1-G}$")
-    axes[0].text(
-        -0.125,
-        1.04,
-        "a)",
-        transform=axes[0].transAxes,
-        va="bottom",
-        fontsize=12.89,
-    )
-    axes[1].text(
-        -0.075,
-        1.04,
-        "b)",
-        transform=axes[1].transAxes,
-        va="bottom",
-        fontsize=12.89,
-    )
-    handles = [
-        Line2D(
-            [0],
-            [0],
-            color=color,
-            linewidth=1.6,
-            linestyle=style,
-            label=label,
-        )
-        for _key, label, color, style in PAIRS
-    ]
-    axes[1].legend(
-        handles=handles,
-        loc="upper right",
-        bbox_to_anchor=(0.94, 0.94),
-        fontsize=8.12,
-        frameon=True,
-        fancybox=True,
-        framealpha=1.0,
-        facecolor="white",
-        edgecolor="0.82",
-        borderpad=0.45,
-        labelspacing=0.25,
-        handlelength=2.0,
-        handletextpad=0.65,
-        borderaxespad=0.0,
-    )
-    axes[1].get_legend().get_frame().set_linewidth(0.9)
-    figure.subplots_adjust(left=0.10, right=0.985, bottom=0.18, top=0.86, wspace=0.08)
-    figure.savefig(output_dir / f"{STEM}.pdf")
-    figure.savefig(output_dir / f"{STEM}.png")
-    plt.close(figure)
+HERE = Path(__file__).resolve().parent
+TARGET_MANUSCRIPT_PPI = float(os.environ.get("MASH_BR_RASTER_PPI", "600"))
+# Apply the operator figure's 63.1912% reduction when choosing the raster resolution.
+FIGURE3_MANUSCRIPT_SCALE = 400.0 / 633.0
+FIGURE3_RASTER_DPI = TARGET_MANUSCRIPT_PPI * FIGURE3_MANUSCRIPT_SCALE
+FIGURE3_FONT_SCALE = 1.15
+STATE_LABEL_POSITION = (0.06, 0.88)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Draw Julia-prepared Figure 5 values")
-    parser.add_argument("--payload", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, required=True)
-    args = parser.parse_args()
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    with np.load(args.payload, allow_pickle=False) as z:
-        render(
-            args.output_dir,
-            z["fc_times_fs"],
-            {p: z["fc_" + p] for p, *_ in PAIRS},
-            z["rad_times_fs"],
-            {p: z["rad_" + p] for p, *_ in PAIRS},
-            float(z["fc_end_fs"][0]),
-            float(z["rad_end_fs"][0]),
-            float(z["y_limit"][0]),
+    OUTDIR = Path(
+        os.environ.get("FIGURE_OUTPUT_DIR", HERE.parent / "output/paper/figures")
+    )
+    OUTDIR.mkdir(parents=True, exist_ok=True)
+    default = OUTDIR / "figure5_plot_data.npz"
+    older = OUTDIR / "figure3_plot_data.npz"
+    if not default.is_file() and older.is_file():
+        default = older
+    DATA = Path(os.environ.get("FIG5_PLOT_PAYLOAD", os.environ.get("FIG3_PLOT_PAYLOAD", default)))
+    with np.load(DATA, allow_pickle=False) as payload:
+        matrices = payload["matrices"]
+        coordinate_display = payload["coordinate_display"]
+        x, phi_deg = payload["x"], payload["phi_deg"]
+        nstates = int(payload["nstates"][0])
+    panel_density_limits = np.ones((5, 2))
+
+    titles = (
+        r"$\left|\rho_{\mathrm{FC}}\right|$",
+        r"$\left|\rho_{\mathrm{Radiative}}\;(\mathrm{MASH})\right|$",
+        r"$\left|\rho_{\mathrm{Radiative}}\;(\mathrm{PSBR})\right|$",
+        r"$\left|\rho_{\mathrm{Radiative}}\;(\mathrm{SBR})\right|$",
+        (
+            r"$\left|\tilde{\rho}_{\mathrm{FC}}^{\mathrm{prep}}"
+            r"-\tilde{\rho}_{\mathrm{Radiative}}^{\mathrm{prep}}\right|$"
+        ),
+    )
+
+    matrix_min = 1.0e-16
+    matrix_max = 1.0
+
+    # The upper panels share a logarithmic scale after scaling FC by its post-action maximum,
+    # radiation by dt*max(r_i) and the difference by one. The optical ground saturates. The lower
+    # panels show coordinate diagonals after subtraction and transformation, with each sheet scaled to
+    # its maximum.
+    FIGURE_PANEL_WHITE = np.asarray((253.0 / 255.0, 251.0 / 255.0, 243.0 / 255.0, 1.0))
+    FIGURE2_S0_ZERO = FIGURE_PANEL_WHITE
+    FIGURE2_S0_MAX = np.asarray((0.780, 0.050, 0.050, 1.0))
+    FIGURE2_S1_ZERO = FIGURE_PANEL_WHITE
+    FIGURE2_S1_MAX = np.asarray((0.150, 0.250, 0.900, 1.0))
+
+    latex_style(
+        {
+            "text.usetex": True,
+            "font.family": "serif",
+            "font.serif": ["Computer Modern Roman", "CMU Serif", "DejaVu Serif"],
+            "mathtext.fontset": "cm",
+            "font.size": 14 * FIGURE3_FONT_SCALE,
+            "axes.titlesize": 15.5 * FIGURE3_FONT_SCALE,
+            "axes.labelsize": 14 * FIGURE3_FONT_SCALE,
+            "xtick.labelsize": 13 * FIGURE3_FONT_SCALE,
+            "ytick.labelsize": 13 * FIGURE3_FONT_SCALE,
+            "figure.dpi": 160,
+            "savefig.dpi": FIGURE3_RASTER_DPI,
+            "pdf.fonttype": 42,
+            "ps.fonttype": 42,
+        }
+    )
+
+    matrix_cmap = plt.get_cmap("plasma").copy()
+    matrix_cmap.set_bad("#fdfdfd")
+
+    # Exact zeros in the diagonal SBR source are white. The dense comparison operators share a clipped
+    # lower colour limit.
+    secular_matrix_columns = {3}
+
+    def sequential_state_cmap(state):
+        pale_zero, positive_max = (
+            (FIGURE2_S0_ZERO, FIGURE2_S0_MAX)
+            if state == 0
+            else (FIGURE2_S1_ZERO, FIGURE2_S1_MAX)
         )
-    print(args.output_dir / f"{STEM}.pdf")
+        colours = np.linspace(pale_zero, positive_max, 512)
+        name = (
+            "sequential_s0_white_to_red"
+            if state == 0
+            else "sequential_s1_white_to_blue"
+        )
+        return ListedColormap(colours, name=name)
+
+    fig = plt.figure(figsize=(11.4, 4.85), constrained_layout=False)
+    outer = fig.add_gridspec(
+        2,
+        7,
+        width_ratios=(0.060, 0.270, 1, 1, 1, 1, 1),
+        height_ratios=(1.0, 0.832),
+        left=0.065,
+        right=0.985,
+        bottom=0.095,
+        top=0.955,
+        wspace=0.14,
+        hspace=0.0,
+    )
+    panel_columns = (2, 3, 4, 5, 6)
+    matrix_axes = [fig.add_subplot(outer[0, column]) for column in panel_columns]
+    left_magnitude_axis = fig.add_subplot(outer[0, 0])
+
+    def coordinate_axes_for_row(row):
+        axes = []
+        for column in panel_columns:
+            subgrid = outer[row, column].subgridspec(2, 1, hspace=0.0)
+            axes.append(
+                (fig.add_subplot(subgrid[0, 0]), fig.add_subplot(subgrid[1, 0]))
+            )
+        return axes
+
+    sector_axes = coordinate_axes_for_row(1)
+    left_sector_cbars = outer[1, 0].subgridspec(2, 1, hspace=0.75)
+    left_s1_axis = fig.add_subplot(left_sector_cbars[0, 0])
+    left_s0_axis = fig.add_subplot(left_sector_cbars[1, 0])
+    coordinate_x_label = fig.text(
+        0.0,
+        0.0,
+        r"$x$",
+        rotation=90,
+        ha="center",
+        va="center",
+    )
+
+    for column, (axis, title, matrix) in enumerate(zip(matrix_axes, titles, matrices)):
+        clipped_matrix = np.clip(matrix, matrix_min, matrix_max)
+        displayed_matrix = (
+            np.ma.masked_where(matrix == 0.0, clipped_matrix)
+            if column in secular_matrix_columns
+            else clipped_matrix
+        )
+        matrix_norm = LogNorm(vmin=matrix_min, vmax=matrix_max)
+        displayed_cmap = matrix_cmap
+        axis.imshow(
+            displayed_matrix,
+            origin="lower",
+            extent=(0.5, nstates + 0.5, 0.5, nstates + 0.5),
+            cmap=displayed_cmap,
+            norm=matrix_norm,
+            interpolation="nearest",
+            rasterized=True,
+        )
+        axis.set_title(
+            title,
+            fontsize=(13.5 if column == 4 else 14.0) * FIGURE3_FONT_SCALE,
+            pad=8.0,
+        )
+        axis.set_box_aspect(1)
+        axis.set_xlabel(r"$j$")
+        axis.set_ylabel(r"$i$" if column == 0 else "")
+        axis.set_xticks(())
+        axis.set_yticks(())
+
+    matrix_colorbars = (
+        (
+            fig.colorbar(
+                mpl.cm.ScalarMappable(
+                    norm=LogNorm(vmin=matrix_min, vmax=matrix_max),
+                    cmap=matrix_cmap,
+                ),
+                cax=left_magnitude_axis,
+            ),
+            "",
+        ),
+    )
+    for colorbar, label in matrix_colorbars:
+        colorbar.set_ticks((1.0e-16, 1.0e-12, 1.0e-8, 1.0e-4, 1.0e-1))
+        colorbar.ax.tick_params(labelsize=11.25 * FIGURE3_FONT_SCALE)
+        colorbar.set_label(label, fontsize=11.0 * FIGURE3_FONT_SCALE)
+    matrix_colorbars[0][0].ax.yaxis.set_ticks_position("left")
+    matrix_colorbars[0][0].ax.yaxis.set_label_position("left")
+
+    extent = coordinate_extent(x, phi_deg)
+
+    def format_coordinate_pair(column, axis_s1, axis_s0, *, show_xlabel):
+        axis_s1.tick_params(labelbottom=False)
+        axis_s0.set_xlabel(r"$\phi$ (deg)" if show_xlabel else "")
+        for axis in (axis_s1, axis_s0):
+            axis.set_xticks((-50, 50, 150, 250))
+            axis.tick_params(
+                axis="y",
+                left=False,
+                labelleft=False,
+                right=False,
+                labelright=False,
+            )
+
+        if column == 0:
+            axis_s1.set_yticks((0, 6))
+            axis_s0.set_yticks((-6, 0))
+            for axis in (axis_s1, axis_s0):
+                axis.yaxis.set_ticks_position("left")
+                axis.tick_params(
+                    axis="y",
+                    left=True,
+                    labelleft=True,
+                    right=False,
+                    labelright=False,
+                    labelsize=13 * FIGURE3_FONT_SCALE,
+                    pad=4.0,
+                )
+        else:
+            axis_s1.set_yticks(())
+            axis_s0.set_yticks(())
+        if column == 0:
+            axis_s1.text(
+                *STATE_LABEL_POSITION,
+                r"$S_1$",
+                transform=axis_s1.transAxes,
+                ha="left",
+                va="top",
+            )
+            axis_s0.text(
+                *STATE_LABEL_POSITION,
+                r"$S_0$",
+                transform=axis_s0.transAxes,
+                ha="left",
+                va="top",
+            )
+
+    for column, (axis_s1, axis_s0) in enumerate(sector_axes):
+        for state, axis in ((1, axis_s1), (0, axis_s0)):
+            limit = panel_density_limits[column, state]
+            panel_cmap = sequential_state_cmap(state)
+            panel_norm = Normalize(vmin=0.0, vmax=limit, clip=True)
+            axis.imshow(
+                coordinate_display[column, state],
+                origin="lower",
+                extent=extent,
+                aspect="auto",
+                cmap=panel_cmap,
+                norm=panel_norm,
+                interpolation="bilinear",
+                rasterized=True,
+            )
+            axis.set_xlim(phi_deg[0], phi_deg[-1])
+            axis.set_ylim(x[0], x[-1])
+        format_coordinate_pair(column, axis_s1, axis_s0, show_xlabel=True)
+
+    left_sector_mappables = {
+        state: mpl.cm.ScalarMappable(
+            norm=Normalize(vmin=0.0, vmax=1.0, clip=True),
+            cmap=sequential_state_cmap(state),
+        )
+        for state in (0, 1)
+    }
+    sector_colorbars = (
+        (
+            fig.colorbar(left_sector_mappables[1], cax=left_s1_axis),
+            r"$S_1$",
+            1.0,
+        ),
+        (
+            fig.colorbar(left_sector_mappables[0], cax=left_s0_axis),
+            r"$S_0$",
+            1.0,
+        ),
+    )
+    for colorbar, label, limit in sector_colorbars:
+        colorbar.set_ticks((0.0, 0.5 * limit, limit))
+        colorbar.ax.tick_params(labelsize=11.25 * FIGURE3_FONT_SCALE)
+        colorbar.ax.yaxis.set_major_formatter(
+            FuncFormatter(lambda value, _: f"{value:g}")
+        )
+        colorbar.ax.yaxis.get_offset_text().set_visible(False)
+    for colorbar, _, _ in sector_colorbars:
+        colorbar.ax.yaxis.set_ticks_position("left")
+        colorbar.ax.yaxis.set_label_position("left")
+    fig.canvas.draw()
+    matrix_position = matrix_axes[0].get_position()
+
+    # Give each touching pair of electronic sheets a combined 1.2:1 footprint.
+    coordinate_pair_aspect = 1.2
+    matrix_to_coordinate_gap_inches = 0.31
+    coordinate_pair_top = (
+        matrix_position.y0 - matrix_to_coordinate_gap_inches / fig.get_figheight()
+    )
+    for axis_s1, axis_s0 in sector_axes:
+        position_s1 = axis_s1.get_position()
+        position_s0 = axis_s0.get_position()
+        half_height = 0.5 * matrix_position.height / coordinate_pair_aspect
+        split_y = coordinate_pair_top - half_height
+        axis_s1.set_position((position_s1.x0, split_y, position_s1.width, half_height))
+        axis_s0.set_position(
+            (position_s0.x0, split_y - half_height, position_s0.width, half_height)
+        )
+
+    # Place one coordinate label beside the full pair of stacked sheets.
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    i_label_bounds = matrix_axes[0].yaxis.label.get_window_extent(renderer)
+    coordinate_pair_center = 0.5 * (
+        sector_axes[0][0].get_position().y1 + sector_axes[0][1].get_position().y0
+    )
+
+    # Keep both state labels clear of the pointed bars while aligning the bars to the density stack.
+    s1_panel_position = sector_axes[0][0].get_position()
+    s0_panel_position = sector_axes[0][1].get_position()
+    s1_colorbar_position = left_s1_axis.get_position()
+    s0_colorbar_position = left_s0_axis.get_position()
+    state_colorbar_height = 0.76 * s1_panel_position.height
+    left_s1_axis.set_position(
+        (
+            s1_colorbar_position.x0,
+            s1_panel_position.y1 - state_colorbar_height,
+            s1_colorbar_position.width,
+            state_colorbar_height,
+        )
+    )
+    left_s0_axis.set_position(
+        (
+            s0_colorbar_position.x0,
+            s0_panel_position.y0,
+            s0_colorbar_position.width,
+            state_colorbar_height,
+        )
+    )
+    for colorbar_axis in (left_magnitude_axis,):
+        position = colorbar_axis.get_position()
+        colorbar_axis.set_position(
+            (position.x0, matrix_position.y0, position.width, matrix_position.height)
+        )
+
+    # Align all bar widths and leave a 0.164-inch outer gutter at the standalone figure size.
+    reference_colorbar_position = left_magnitude_axis.get_position()
+    i_label_left_figure = fig.transFigure.inverted().transform(
+        (i_label_bounds.x0, 0.0)
+    )[0]
+    target_colorbar_gap = 0.164 / fig.get_figwidth()
+    aligned_colorbar_right = i_label_left_figure - target_colorbar_gap
+    aligned_colorbar_x = aligned_colorbar_right - reference_colorbar_position.width
+    for colorbar_axis in (left_magnitude_axis, left_s1_axis, left_s0_axis):
+        position = colorbar_axis.get_position()
+        colorbar_axis.set_position(
+            (
+                aligned_colorbar_x,
+                position.y0,
+                reference_colorbar_position.width,
+                position.height,
+            )
+        )
+
+    # Keep the sheet labels attached to their individual bars when cropping the rendered figure.
+    state_colorbar_label_gap = 0.045 / fig.get_figheight()
+    for colorbar_axis, label in ((left_s1_axis, r"$S_1$"), (left_s0_axis, r"$S_0$")):
+        position = colorbar_axis.get_position()
+        fig.text(
+            0.5 * (position.x0 + position.x1),
+            position.y0 - state_colorbar_label_gap,
+            label,
+            ha="center",
+            va="top",
+            fontsize=mpl.rcParams["axes.labelsize"],
+        )
+    # Centre i and x in the horizontal gutter, and j in the gap below the matrix panels.
+    label_gutter_left = left_magnitude_axis.get_position().x1
+    label_gutter_right = matrix_axes[0].get_position().x0
+    shared_axis_label_x = 0.5 * (label_gutter_left + label_gutter_right)
+    coordinate_x_label.set_position((shared_axis_label_x, coordinate_pair_center))
+
+    # Position these labels in figure coordinates so their offsets survive export to PDF.
+    matrix_axes[0].set_ylabel("")
+    matrix_i_target = (
+        shared_axis_label_x,
+        0.5 * (matrix_position.y0 + matrix_position.y1),
+    )
+    matrix_i_label = fig.text(
+        *matrix_i_target,
+        r"$i$",
+        rotation=90,
+        ha="center",
+        va="center",
+        fontsize=mpl.rcParams["axes.labelsize"],
+    )
+
+    matrix_j_labels = []
+    matrix_j_targets = []
+    for matrix_axis, (axis_s1, _) in zip(matrix_axes, sector_axes):
+        matrix_axis.set_xlabel("")
+        matrix_axis_position = matrix_axis.get_position()
+        s1_axis_position = axis_s1.get_position()
+        target = (
+            0.5 * (matrix_axis_position.x0 + matrix_axis_position.x1),
+            0.5 * (matrix_axis_position.y0 + s1_axis_position.y1),
+        )
+        matrix_j_targets.append(target)
+        matrix_j_labels.append(
+            fig.text(
+                *target,
+                r"$j$",
+                ha="center",
+                va="center",
+                fontsize=mpl.rcParams["axes.labelsize"],
+            )
+        )
+
+    def center_text_bbox(artist, target):
+        """Place the rendered glyph centre at a figure-coordinate target."""
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        bounds = artist.get_window_extent(renderer)
+        current = fig.transFigure.inverted().transform(
+            (0.5 * (bounds.x0 + bounds.x1), 0.5 * (bounds.y0 + bounds.y1))
+        )
+        position = np.asarray(artist.get_position(), dtype=float)
+        artist.set_position(position + np.asarray(target) - current)
+
+    center_text_bbox(matrix_i_label, matrix_i_target)
+    center_text_bbox(coordinate_x_label, (shared_axis_label_x, coordinate_pair_center))
+    for artist, target in zip(matrix_j_labels, matrix_j_targets):
+        center_text_bbox(artist, target)
+
+    stem = OUTDIR / "fig5"
+    fig.savefig(
+        stem.with_suffix(".png"),
+        bbox_inches="tight",
+        pad_inches=0.04,
+        facecolor="white",
+    )
+    fig.savefig(
+        stem.with_suffix(".pdf"),
+        bbox_inches="tight",
+        pad_inches=0.04,
+        facecolor="white",
+    )
+    plt.close(fig)
+    print(stem.with_suffix(".pdf"))
 
 
 if __name__ == "__main__":

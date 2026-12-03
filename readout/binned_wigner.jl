@@ -1,10 +1,6 @@
-# This is a finite-bin approximation to the two-coordinate inverse-Wigner
-# kernel, not an exact continuum transform or a positive-state construction.
-# Basis input: real (2*nx*nphi,n), S0 then S1, phi fastest. Positive-parity
-# folding preserves every retained eigenstate. Float64 histogram sums are
-# rounded to ComplexF32, transformed in Float64, then projected with Float32
-# real BLAS. Nuclear normalisation uses Nvalid in-domain records, unlike the
-# Ntotal coordinate histograms. Comparison trace normalisation happens later.
+# Invert the nuclear Wigner transform on finite midpoint and momentum bins. DVR vectors store S0 then
+# S1, phi fastest. Accumulate in Float64, round to ComplexF32, transform in ComplexF64 and project
+# with Float32 BLAS. The inverse kernel divides by N_valid; spatial densities divide by all launches.
 """Midpoint/momentum-bin inverse-Wigner readout on the molecular DVR."""
 struct GridWigner
     nx::Int
@@ -58,7 +54,8 @@ function BinnedReadout(g::GridWigner, vectors)
         orbits[p] = i
         orbits[mirror[p]] = i
     end
-    # Folding is an exact basis identity, not removal of vibronic states.
+    # Reflection symmetry evaluates the same retained-basis projection on one representative of each
+    # torsional pair.
     rows = [ix*g.nphi+p for ix = 0:(g.nx-1) for p in representatives]
     scale = sqrt(2.0)
     basis = (
@@ -102,8 +99,8 @@ function group_midpoints(frame::CollectedFrame, g)
     end
     offsets = vcat(1, 1 .+ cumsum(counts))
     valid = offsets[end] - 1
-    # The nuclear kernel is normalised by the number of in-domain records.
-    # An empty frame has no reconstructible response and must not divide by zero.
+    # The inverse kernel divides by the number of in-domain records. An empty record set has no
+    # standalone kernel.
     valid > 0 || error("No valid trajectory records")
     order = Vector{Int32}(undef, valid)
     cursors = copy(offsets[1:(end-1)])
@@ -134,8 +131,8 @@ function fill_histogram!(reader, frame, order, offsets, qs, component)
             h[p%g.npp+1, p÷g.npp+1, local_q] += value
         end
     end
-    # The finite-bin readout rounds accumulated weights to ComplexF32 before FFT.
-    # The FFT itself uses ComplexF64 scratch to control transform roundoff.
+    # Round the histogram to ComplexF32 before the higher-precision Fourier transform used by the
+    # production readout.
     @inbounds for i in eachindex(h)
         h[i] = ComplexF32(h[i])
     end
@@ -146,7 +143,7 @@ function fill_kernel!(reader, qs)
     g, k, c, phase = reader.grid, reader.kernel, reader.characteristic, reader.phases
     nr, orbits = reader.nphi_reduced, reader.orbits
     scale = 0.5f0
-    # Each worker owns whole x-column blocks, including their parity partners.
+    # Assign complete x-column blocks and their reflected partners to the same worker.
     Threads.@threads for jx = 0:(g.nx-1)
         @inbounds for (local_q, q) in enumerate(qs)
             qx, qp = divrem(q-1, 2g.nphi)
@@ -177,7 +174,7 @@ function project!(reader, component)
         mul!(reader.projected, transpose(left), reader.product)
         block .+= coefficient .* reader.projected
     end
-    # Reject FFT/BLAS overflow before it is symmetrised into an apparent operator.
+    # Check numerical finiteness before enforcing Hermiticity on the reconstructed operator.
     all(isfinite, block) || error("Nonfinite inverse-Wigner projection")
     block
 end

@@ -45,7 +45,7 @@ angle sqrt(k^2+d^2)*dt. The two half-steps surround the nuclear update.
 """
 @inline function electronic_half(s, k, d, dt)
     r=hypot(k, d)
-    # A zero electronic Hamiltonian gives the identity rotation. Avoid 0/0.
+    # A vanishing electronic Hamiltonian leaves the spin unchanged.
     r==0 && return s
     nx=d/r
     nz=k/r
@@ -102,18 +102,17 @@ Endpoint sign detection still requires timestep convergence to exclude two
 unresolved crossings. Root tolerance is 2e-12 times max(1,abs(dt)).
 """
 function event_segment!(traj, model, stepper, dt, depth)
-    # Unresolved grazing/event bursts must fail rather than recurse forever or
-    # accept a hop whose direction has not been resolved.
+    # Bound local subdivision near grazing or clustered surface crossings.
     depth<=30 || error("Crossing refinement exhausted; reduce the nominal timestep")
     remaining=dt
     events=0
-    # Discard only a remainder below floating-point event resolution.
+    # Discard only a residual time interval smaller than the event solver can resolve.
     while abs(remaining)>2e-14*max(1.0, abs(dt))
         active=hemisphere(traj.spin[3])
         copyto!(stepper.q0, traj.q)
         copyto!(stepper.p0, traj.p)
         state=(traj.spin, traj.diabatic_half_gap, traj.diabatic_coupling, traj.adiabatic_half_gap)
-        # Trial propagation on the incoming surface. Accept if Sz keeps its sign.
+        # Test the incoming surface first. A step with no sign change in Sz needs no hop.
         coeff=remaining==stepper.dt ? stepper.coeff :
               flow!(stepper.trial_coeff, stepper.split, remaining)
         smooth_step!(traj, model, remaining, active, coeff)
@@ -123,18 +122,18 @@ function event_segment!(traj, model, stepper, dt, depth)
         flo=active*state[1][3]
         fhi=active*traj.spin[3]
         fraction=0.0
-        # Every root trial restarts from the same incoming state, not the last trial.
+        # Restart each estimate of the crossing time from the same incoming trajectory.
         for iteration = 1:60
-            # Safeguarded secant trials with periodic bisection avoid endpoint
-            # stagnation near grazing crossings.
+            # Alternate safeguarded secant steps with bisection when a grazing crossing pins an
+            # endpoint.
             fraction=iteration%4==0 ? (lo+hi)/2 :
                      clamp((lo*fhi-hi*flo)/(fhi-flo), lo+0.05*(hi-lo), hi-0.05*(hi-lo))
             restore!(traj, stepper, state)
             h=remaining*fraction
             smooth_step!(traj, model, h, active, flow!(stepper.trial_coeff, stepper.split, h))
             f=active*traj.spin[3]
-            # Either a resolved Sz zero or a collapsed time bracket establishes
-            # the hop time. Further iterations would only resolve roundoff.
+            # Accept the hop time when the spin component reaches zero or its time bracket reaches
+            # resolution.
             if abs(f)<2e-13 || abs(remaining)*(hi-lo)<2e-12*max(1.0, abs(dt))
                 break
             end
@@ -145,7 +144,7 @@ function event_segment!(traj, model, stepper, dt, depth)
                 hi=fraction
                 fhi=f
             end
-            # A root that reaches neither tolerance cannot define a valid hop.
+            # An unconverged root cannot supply a momentum rescaling point.
             iteration==60 && error("Hop root failed to converge")
         end
         refresh!(traj, model)
@@ -153,10 +152,8 @@ function event_segment!(traj, model, stepper, dt, depth)
         @inbounds @simd for j in eachindex(traj.p)
             pd+=traj.p[j]*traj.nac[j]/model.mass[j]
         end
-        # A root of the finite-step map need not be an outgoing root of the
-        # MASH equations: dSz/dt = -2 Sx sum_j p_j d_j/m_j. Do not rescale
-        # at an incoming root. Reintegrate the whole trial interval in halves.
-        # The event cap also resolves clustered crossings by local refinement.
+        # At Sz=0 check the outgoing direction from dSz/dt = -2 Sx sum_j p_j d_j/m_j. Refine the
+        # interval before rescaling if the candidate is incoming or crossings cluster.
         slope=-2traj.spin[1]*pd
         if active*sign(remaining)*slope>=0 || events>=64
             restore!(traj, stepper, state)
@@ -167,7 +164,7 @@ function event_segment!(traj, model, stepper, dt, depth)
         end
         allowed=rescale!(traj.p, traj.nac, model.mass, -2active*traj.adiabatic_half_gap)
         events+=1
-        # At the root Sz is zero. Select its outgoing side at roundoff scale.
+        # Set the sign at the root to the outgoing side within floating-point precision.
         nextactive=allowed ? -active : active
         sx, sy, sz=traj.spin
         xy=hypot(sx, sy)

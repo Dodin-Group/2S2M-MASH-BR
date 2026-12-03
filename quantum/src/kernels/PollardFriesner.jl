@@ -2,13 +2,13 @@
 Pollard--Friesner Bloch-Redfield engine in a supplied energy eigenbasis.
 
 Real coupling matrices and real one-sided bath-correlation transforms build
-the factors used by the matrix-product PSBR action, without storing a
+the factors used by the full nonsecular phonon Redfield action, without storing a
 four-index Redfield tensor. No molecular model or bath spectrum is assumed.
 Bplus/pi is the supplied correlation transform in the same energy units as energies.
 
 The same factors give SBR population rates and independent coherence decay.
-SBR populations use RK4 here. The dense PSBR right-hand side is passed to
-Lawson.jl by the caller. PSBR also retains population--coherence feedback
+SBR populations use RK4 here. The full phonon BR right-hand side is passed to
+Lawson.jl by the caller. Full phonon BR retains population--coherence feedback
 absent in SBR. Times are native tau=t/(hbar/eV). omega contains gaps in eV.
 """
 module PollardFriesner
@@ -31,9 +31,8 @@ function build_factorized_br_ingredients(
     Bplus::Vector{<:AbstractMatrix},
     energies::AbstractVector{<:Real},
 )
-    # Pplus/Pminus correspond to P^{+/-} in the Pollard-Friesner factorisation.
-    # Divide the auxiliary Bplus by pi once. Lambda_plus/minus hold each
-    # channel's loss product. The RHS builder sums them into M_plus/minus.
+    # Fold the one-sided correlations Bplus/pi into Pplus and Pminus. Each independent phonon bath
+    # contributes one pair of loss products to the full Redfield generator.
     Pplus=[Matrix{Float64}(Aops[a] .* (Bplus[a] ./ pi)) for a in eachindex(Aops)]
     Pminus=[Matrix{Float64}(Aops[a] .* transpose(Bplus[a] ./ pi)) for a in eachindex(Aops)]
     Lambda_plus=[Matrix{Float64}(Aops[a]*Pplus[a]) for a in eachindex(Aops)]
@@ -45,7 +44,7 @@ function build_factorized_br_ingredients(
 end
 
 """SBR directional rates W[i,k] in native time units. Columns sum to zero.
-The two conjugate PSBR gain terms give 2|A|^2*J*f_T. Divide by HBAR_EV_FS
+The two conjugate Redfield gain terms give 2|A|^2*J*f_T. Divide by HBAR_EV_FS
 for fs^-1. No bath-strength rescaling is applied.
 """
 function secular_rate_matrix_from_Bplus(
@@ -54,6 +53,7 @@ function secular_rate_matrix_from_Bplus(
 )
     N=size(Aops[1], 1)
     W=zeros(Float64, N, N)
+    # Phonon SBR keeps population-to-population transitions and their directional thermal rates.
     @inbounds for a in eachindex(Aops)
         A=Aops[a]
         Bp=Bplus[a]
@@ -68,7 +68,7 @@ function secular_rate_matrix_from_Bplus(
     W
 end
 
-"Temporary storage used by the dense PSBR right-hand side."
+"Temporary storage used by the dense phonon BR right-hand side."
 struct BRWorkspace
     tmp1::Matrix{ComplexF64}
 end
@@ -79,8 +79,7 @@ BRWorkspace(N::Int) = BRWorkspace(zeros(ComplexF64, N, N))
 function project_density_matrix!(rho::Matrix{ComplexF64})
     rho .= 0.5 .* (rho .+ rho')
     trace = real(sum(view(rho, diagind(rho))))
-    # A zero/nonfinite propagated trace cannot be renormalised. Fail instead of
-    # hiding integrator failure behind a density containing NaNs.
+    # Check the propagated trace before normalising the Hermitian density matrix.
     isfinite(trace) && abs(trace) > 0 || error("Propagated density has invalid trace")
     rho ./= trace
     return nothing
@@ -89,7 +88,7 @@ end
 "Restore unit total population after one SBR step."
 function project_population_vector!(p::Vector{Float64})
     total = sum(p)
-    # RK4 must leave a finite nonzero population sum before roundoff rescaling.
+    # Check that the total SBR population is finite and nonzero before normalisation.
     isfinite(total) && abs(total) > 0 || error("Propagated populations have invalid total")
     p ./= total
     return nothing
@@ -97,13 +96,13 @@ end
 
 """
 Convert supplied Pollard--Friesner factors into the dense operator blocks used by the
-PSBR right-hand side, precomputing the summed loss operators M_plus/M_minus.
+full phonon BR right-hand side, precomputing the summed loss operators M_plus/M_minus.
 """
 function factorized_br_operators(; Aops, Pplus, Pminus, Lambda_plus_ops, Lambda_minus_ops, omega)
     return (
         Aops = map(x -> ComplexF64.(Matrix(x)), Aops),
-        # the supplied coupling operators are real. Keeping the right-acting loss
-        # and coupling blocks real avoids doubling their memory footprint
+        # The coupling and right-acting loss blocks are real in this eigenbasis; retain real storage
+        # for those factors.
         Pplus = map(x -> ComplexF64.(Matrix(x)), Pplus),
         Pminus = map(Matrix{Float64}, Pminus),
         Lambda_plus_ops = map(Matrix{Float64}, Lambda_plus_ops),
@@ -139,7 +138,8 @@ function secular_coherence_coefficients(ops)
         Lpd = diag(Lp)
         Lmd = diag(Lm)
 
-        # @inbounds: i, j run over 1:N of coeff, the diagonal vectors have length N
+        # Accumulate the phonon contribution to the independent SBR damping of each prepared
+        # coherence.
         Threads.@threads for j = 1:N
             @inbounds for i = 1:N
                 i == j && continue
@@ -148,7 +148,7 @@ function secular_coherence_coefficients(ops)
         end
     end
 
-    # @inbounds: i runs over the diagonal of the N x N coeff
+    # Population evolution is supplied separately by the SBR rate equation.
     Threads.@threads for i = 1:N
         @inbounds coeff[i, i] = 0.0 + 0.0im
     end
@@ -170,7 +170,8 @@ function fill_coherent_secular_density_matrix!(
 )
     N = size(rho, 1)
 
-    # @inbounds: rho, rho0, coeff are N x N and p_snap has length N
+    # Insert the propagated populations on the diagonal and the independently evolved initial
+    # coherences off diagonal.
     Threads.@threads for j = 1:N
         @inbounds rho[j, j] = ComplexF64(p_snap[j], 0.0)
         @inbounds for i = 1:(j-1)
@@ -181,14 +182,13 @@ function fill_coherent_secular_density_matrix!(
     end
 
     tr = sum(p_snap)
-    # Correct accumulated population roundoff, without dividing by zero or
-    # rescaling already-normalised coherences for sub-tolerance noise.
+    # Remove accumulated roundoff from the trace only when it exceeds tolerance.
     abs(tr - 1.0) > 1e-12 && abs(tr) > 0 && (rho ./= tr)
     return nothing
 end
 
 """
-The full factorised PSBR right-hand side into drho:
+The full factorised phonon BR right-hand side into drho:
 drho = -i omega .* rho - M_plus rho - rho M_minus
        + sum_a (Pplus_a rho A_a + A_a rho Pminus_a),
 dense BLAS multiplies and one workspace buffer only.
@@ -199,12 +199,13 @@ dense BLAS multiplies and one workspace buffer only.
     ops,
     workspace::BRWorkspace,
 )
+    # Left and right phonon loss products and the coherent Bohr-frequency phase.
     mul!(drho, ops.M_plus, rho, -1.0, 0.0)
     mul!(drho, rho, ops.M_minus, -1.0, 1.0)
     @. drho += -1im * ops.omega * rho
 
-    # @inbounds: a runs over eachindex of the parallel operator lists built
-    # together by factorized_br_operators
+    # Full nonsecular phonon Redfield: sum the two gain products for each independent bath. The
+    # factors retain couplings between different Bohr frequencies.
     @inbounds for a in eachindex(ops.Aops)
         A = ops.Aops[a]
         Pp = ops.Pplus[a]

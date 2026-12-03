@@ -1,15 +1,12 @@
-# Figure 5's distance metric derived from superfidelity.
-# Work on comparison copies: Hermitise, trace-normalise, then contract into B_N
-# only if Tr(X^2)>1. Raw reconstructed operators remain untouched. C' is not
-# Uhlmann fidelity or trace distance. Contraction does not impose positivity.
+# Evaluate Figure 8 distances on Hermitian, trace-one copies of the operators. Radially contract only
+# when the purity exceeds one.
 const NUMERICAL_TOLERANCE = 2e-10
 
 """Return the Hermitian part divided by its real trace, leaving the input unchanged."""
 function hermitize_and_normalize(matrix)
     hermitian = (ComplexF64.(matrix) + matrix')/2
     trace = real(tr(hermitian))
-    # Trace normalisation is singular for an absent/vanishing response. Reject
-    # that numerical result rather than plotting a normalised NaN matrix.
+    # A vanishing selected trace cannot be scaled to a trace-one operator.
     isfinite(trace) && abs(trace) >= 1e-14 || error("Cannot trace-normalize operator")
     hermitian/trace
 end
@@ -59,7 +56,7 @@ All inner products use the complete remaining block.
 function evaluate_superfidelity_metric(mash, psbr, sbr; ground_index = nothing)
     if ground_index !== nothing
         n = size(mash, 1)
-        # A misplaced ground projection can produce a plausible but wrong metric.
+        # Remove only the configured optical-ground row and column when comparing excited blocks.
         all(a -> size(a) == (n, n), (mash, psbr, sbr)) ||
             error("Comparison operators must share a square retained basis")
         ground_index isa Integer && 1 <= ground_index <= n && n > 1 ||
@@ -76,14 +73,13 @@ function evaluate_superfidelity_metric(mash, psbr, sbr; ground_index = nothing)
     for (key, a, b) in
         (("MASH_PSBR", "MASH", "PSBR"), ("MASH_SBR", "MASH", "SBR"), ("PSBR_SBR", "PSBR", "SBR"))
         overlap = hs_inner(corrected[a], corrected[b])
-        # Radial contraction puts purity at most one analytically. Remove tiny
-        # negative complements from floating-point products before sqrt.
+        # Roundoff at the Hilbert--Schmidt boundary can leave a tiny negative purity complement before
+        # the square root.
         complement = sqrt(
             max(0, 1-operators[a]["corrected_purity"]) * max(0, 1-operators[b]["corrected_purity"]),
         )
         g = overlap+complement
-        # Clamping below is only for roundoff. A larger domain violation means
-        # the square-root distance cannot be evaluated on the computed operators.
+        # Accept only roundoff outside the square-root domain of the distance.
         -1-NUMERICAL_TOLERANCE <= g <= 1+NUMERICAL_TOLERANCE || error("G outside [-1,1]")
         g = clamp(g, -1, 1)
         distances[key] = sqrt(max(0, 1-g))

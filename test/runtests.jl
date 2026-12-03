@@ -40,17 +40,18 @@ end
     bad = deepcopy(settings)
     bad["phonon"]["modse_per_channel"] = pop!(bad["phonon"], "modes_per_channel")
     @test_throws ErrorException Settings.config_from_dict(bad)
-    for mask = 1:31
-        figures = [n for n = 1:5 if mask & (1 << (n-1)) != 0]
+    @test PaperWorkflow.parse_options(String[]).figures == collect(2:8)
+    for mask = 1:127
+        figures = [n for n = 2:8 if mask & (1 << (n-2)) != 0]
         p = PaperWorkflow.make_plan(settings, figures, tempdir())
         @test length(p.stages) == length(unique(s.name for s in p.stages))
-        @test ("structure" in keys(p.signatures)) == (1 in figures)
-        @test ("fc_mash" in keys(p.signatures)) == (2 in figures || 5 in figures)
-        @test ("rad_mash" in keys(p.signatures)) == (4 in figures || 5 in figures)
-        @test p.operators == (5 in figures)
+        @test ("structure" in keys(p.signatures)) == (2 in figures)
+        @test ("fc_mash" in keys(p.signatures)) == any(in(figures),(3,4,8))
+        @test ("rad_mash" in keys(p.signatures)) == any(in(figures),(6,7,8))
+        @test p.operators == (8 in figures)
     end
-    single = PaperWorkflow.make_plan(settings, [2], tempdir())
-    full = PaperWorkflow.make_plan(settings, collect(1:5), tempdir())
+    single = PaperWorkflow.make_plan(settings, [3], tempdir())
+    full = PaperWorkflow.make_plan(settings, collect(2:8), tempdir())
     @test single.signatures["dynamics"] == full.signatures["dynamics"]
     @test PaperWorkflow.is_paper_settings(settings)
     mktempdir() do dir
@@ -58,7 +59,7 @@ end
         changed["run"]["trajectories"] = 4000
         config = joinpath(dir, "custom.toml")
         open(io -> TOML.print(io, changed), config, "w")
-        options = PaperWorkflow.parse_options(["--config", config, "--figure", "2"])
+        options = PaperWorkflow.parse_options(["--config", config, "--figure", "3"])
         @test occursin("custom_", options.root)
         changed["model"]["lambda"] *= 2
         open(io -> TOML.print(io, changed), config, "w")
@@ -66,8 +67,12 @@ end
             "--config",
             config,
             "--figure",
-            "3",
+            "5",
         ])
+    end
+    for (fig,kind) in [(4,"fc"),(7,"rad")]
+        options = PaperWorkflow.parse_options(["--figure",string(fig),"--snapshots","0,1,2,3"])
+        @test options.settings["figures"][kind*"_snapshots_fs"] == [0,1,2,3]
     end
     for args in (["--figure", "9"], ["--snapshots", "0,1,2,3"], ["--threads", "0"], ["--unknown"])
         @test_throws Exception PaperWorkflow.parse_options(args)
@@ -139,11 +144,42 @@ end
     @test isapprox(tr(rho), original_trace; atol = 1e-12)
 end
 
-@testset "Independent Figure 3" begin
-    result = Readout.compute_figure3_operators(joinpath(ROOT, "readout/data/figure3_reference.npz"))
+@testset "Independent Figure 5" begin
+    result = Readout.compute_figure3_operators(joinpath(ROOT, "readout/data/figure5_reference.npz"))
     @test size(result["matrices"]) == (5, 856, 856)
     @test all(isfinite, result["matrices"])
     @test all(isfinite, result["coordinate_panels_signed"])
+end
+
+@testset "Full Wigner slice retains the ground and traces both diabatic sheets" begin
+    model = Settings.config_from_dict(Settings.load_settings()).model
+    phi = collect(range(0,2pi;length=9))[1:end-1]
+    x = [-1., 1.]
+    # Constant torsional amplitudes interpolate exactly between Fourier DVR nodes.
+    vecs = zeros(32,2)
+    vecs[1:8,1] .= 1/sqrt(8)
+    vecs[25:32,2] .= 1/sqrt(8)
+    sheets = Readout.ci_vectors(x,phi,vecs,model)
+    @test Readout.ci_kernel(sheets, [1. 0; 0 0]) ≈ [1. 0; 0 0]/(2pi)
+    @test Readout.ci_kernel(sheets, [.75 .1im; -.1im .25]) ≈ [.75 0; 0 .25]/(2pi)
+    @test_throws ErrorException Readout.ci_kernel(sheets, zeros(2,2))
+end
+
+@testset "Forward tuning Wigner transform" begin
+    # A single sinc basis state gives 1/π at its centre and zero at the momentum cutoff.
+    nodes = [0.,1.]
+    q, p = [0.,0.5], [-pi,-1.,0.,1.,pi]
+    kernels = zeros(ComplexF64,2,2,2)
+    kernels[1,1,1] = 1
+    kernels[1,2,2], kernels[2,1,2] = im,-im
+    field = Readout.tuning_wigner(nodes,kernels,q,p)
+    @test field[1,3,1] ≈ 1/pi
+    @test all(iszero, field[:,[1,end],:])
+    # At the pair midpoint an imaginary coherence is odd in momentum; its sign tests the phase.
+    @test field[2,4,2] ≈ -2sin(1)*(pi-1)/pi^2
+    @test field[2,2,2] ≈ -field[2,4,2]
+    kernels[2,1,2] = 0
+    @test_throws ErrorException Readout.tuning_wigner(nodes,kernels,q,p)
 end
 
 @testset "Configured optical-ground projection" begin
@@ -176,14 +212,14 @@ end
     )
 end
 
-# Opt in to the full environment check. Small ensembles are tests, not paper data.
+# Opt in to the renderer and solver smoke test using a small trajectory ensemble.
 if get(ENV, "MASH_BR_SMOKE", "0") == "1"
-    @testset "Small end-to-end Figures 2 and 3" begin
+    @testset "Small end-to-end FC figures and radiative Wigner figure" begin
         mktempdir() do out
-            cmd = `$(Base.julia_cmd()) --project=$ROOT $ROOT/run.jl --figures 2,3 --trajectories 4000 --threads 2 --end-fs 20 --fc-snapshots 0,6,12,20 --output $out`
+            cmd = `$(Base.julia_cmd()) --project=$ROOT $ROOT/run.jl --figures 3,4,5,7 --trajectories 4000 --threads 2 --end-fs 20 --fc-snapshots 0,5,12,20 --rad-snapshots 0,5,12,20 --output $out`
             @test success(cmd)
             for file in
-                ("Figure2_FC_dynamics.pdf", "figure3_operator_validation_matrix_and_coordinate.pdf")
+                ("fig3.pdf", "fig4.pdf", "fig5.pdf", "fig7.pdf")
                 @test filesize(joinpath(out, "output/paper/figures", file)) > 1000
             end
             @test isfile(joinpath(out, "audit/environment.json"))

@@ -1,7 +1,7 @@
 """Numerical implementation and dependency planning for the 2S2M study."""
 module MashBR
 
-# Include each module once. Stage scripts share these precompiled definitions.
+# Load the same physics modules for individual figures and the combined paper run.
 include("../settings.jl")
 include("../TwoStateTwoMode.jl")
 include("../bath.jl")

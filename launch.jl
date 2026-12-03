@@ -16,7 +16,7 @@ using ..Bath.MASH: sample_spin, refresh!, diab_to_ad, initial_weights
 export fc_initial_density,
     ground_initial_density, fc_launch_mash!, radiative_launch_mash!, sample_launch!
 
-# 1. FC BR: place the Gaussian on diabatic S1 and project into the retained basis.
+# Launch FC relaxation on diabatic S1 by projecting the Gaussian packet into the retained basis.
 
 "FC vacuum widths: dimensionless x and the harmonic expansion of the S0 torsion."
 function franck_condon_widths(params::TwoStateTwoModeParams)
@@ -32,13 +32,12 @@ function fc_launch_br(runtime)
     packet_2d = x_amp .* transpose(phi_amp)
     packet = vec(permutedims(packet_2d, (2, 1)))
     norm_packet = norm(packet)
-    # A packet underflowing to zero cannot be normalised on the DVR grid.
+    # A Gaussian with zero numerical weight on the grid cannot define an initial state.
     norm_packet > 0 || error("Constructed Franck-Condon packet has zero norm.")
     packet ./= norm_packet
     c = ComplexF64.(vec(transpose(packet) * runtime.psi1))
     norm_c = sqrt(sum(abs2, c))
-    # Projection may eliminate a packet outside the retained manifold. Do not
-    # divide by zero and manufacture a density from that absent state.
+    # Check that the retained basis contains some of the projected packet before normalising it.
     norm_c > 0 || error("Franck-Condon launch projects to zero in the retained eigenbasis.")
     c ./= norm_c
     return (; rho = c*c', p = abs2.(c))
@@ -50,7 +49,7 @@ function fc_initial_density(config::StudyConfig, basis::VibronicBasis)
     return fc_launch_br(runtime)
 end
 
-# 2. FC MASH: sample the nuclear Wigner distribution and prepare diabatic S1.
+# Sample the initial FC nuclear Wigner packet and its diabatic S1 electronic preparation.
 
 """Fill traj with an FC sample and return (w_pop,w_coh), advancing rng.
 
@@ -70,7 +69,7 @@ function fc_launch_mash!(traj, m::MolecularBath, rng)
     initial_weights(traj.spin, bloch)
 end
 
-# 3. Radiative BR: start in the retained optical-ground eigenstate.
+# Under radiation the BR initial condition is the vibronic ground eigenstate.
 
 """Return the optical-ground projector |g><g| and its diagonal populations.
 
@@ -89,7 +88,8 @@ function ground_initial_density(basis::VibronicBasis, ground_index::Int = 1)
     return (; rho, p = populations)
 end
 
-# 4. Radiative MASH: sample the analytic lower-surface vacuum before optical action.
+# For radiative MASH, sample the harmonic vacuum on the lower surface before applying the optical
+# source.
 
 """Coordinate/momentum vacuum widths from the bare lower-surface cis Hessian.
 
@@ -97,8 +97,7 @@ This analytic preparation is DVR independent. Its x width differs from FC,
 while the harmonic torsional widths coincide.
 """
 function ground_widths(m)
-    # This is the radiative lower-surface vacuum, not the diabatic FC x width.
-    # Figure 3 independently re-derives it in operator_reference_packets.
+    # Use the lower-surface radiation width. Figure 5 derives it independently as a preparation check.
     gap=m.E1-m.E0
     kx=m.omega_x-2m.lambda^2/gap
     kphi=m.W0/2
@@ -133,7 +132,8 @@ function radiative_launch_mash!(traj, m::MolecularBath, rng)
     initial_weights(traj.spin, bloch)
 end
 
-# Shared sampling keeps the random-draw order identical for both preparations.
+# Both preparations draw the nuclear and auxiliary variables in a fixed order for reproducible
+# trajectories.
 
 """Sample thermal phonon Wigner coordinates/momenta and a uniform spin.
 Refresh the electronic Hamiltonian, its gradients and the NAC vector in traj.

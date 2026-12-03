@@ -7,10 +7,10 @@ from matplotlib import colormaps
 from matplotlib.colors import LinearSegmentedColormap, ListedColormap, Normalize
 from scipy.ndimage import gaussian_filter
 
-# Display only: one percent of the density limit maps to 14 percent intensity.
-# Sign selection precedes the Gaussian filter, using nearest-edge extension.
+# For display, one percent of the sheet limit gives 14 percent intensity. Select the physical sign
+# before smoothing with nearest-edge extension.
 DISPLAY_GAMMA = float(np.log(0.14) / np.log(0.01))
-DISPLAY_SIGMA = (0.225, 0.325)  # Native grid cells, in (x, phi) order.
+DISPLAY_SIGMA = (0.225, 0.325)  # Gaussian display widths in tuning and torsional grid cells.
 NEUTRAL = (253.0 / 255.0, 251.0 / 255.0, 243.0 / 255.0)
 STATE_MAXIMA = ((0.780, 0.050, 0.050), (0.150, 0.250, 0.900))
 
@@ -20,7 +20,7 @@ def coordinate_extent(x, phi_deg):
     extent = []
     for nodes in (phi_deg, x):
         nodes = np.asarray(nodes, dtype=float)
-        # imshow cannot represent nonuniform or unordered node coordinates.
+        # Image pixels require uniformly spaced, ordered coordinate nodes.
         if nodes.ndim != 1 or nodes.size < 2 or not np.all(np.isfinite(nodes)):
             raise ValueError("Coordinate images need finite one-dimensional grids")
         spacing = (nodes[-1] - nodes[0]) / (nodes.size - 1)
@@ -28,7 +28,7 @@ def coordinate_extent(x, phi_deg):
             np.diff(nodes), spacing, rtol=1e-10, atol=1e-12
         ):
             raise ValueError("Coordinate images need uniformly increasing DVR nodes")
-        # Matplotlib's extent specifies outer edges, not the endpoint centres.
+        # Extend the axis limits by half a cell so pixel centres coincide with the DVR nodes.
         extent.extend((nodes[0] - spacing / 2, nodes[-1] + spacing / 2))
     return tuple(extent)
 

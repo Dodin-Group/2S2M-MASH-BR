@@ -10,12 +10,10 @@ saved_times(finish, spacing; snapshots = Float64[]) =
     sort!(unique!(vcat(collect(0:spacing:finish), finish, snapshots)))
 
 
-# Physical constants and typed run settings.
-# Energies are in eV throughout, so hbar/eV is the native time unit and
-# HBAR_EV_FS converts native times to femtoseconds.
+# Energies are in eV. The time unit is hbar/eV; HBAR_EV_FS converts it to femtoseconds.
 
-const HBAR_EV_FS = 0.6582119569        # hbar in eV * fs
-const KB_EV_K = 8.617333262e-5         # Boltzmann constant in eV / K
+const HBAR_EV_FS = 0.6582119569        # Sets the conversion between eV-based propagation time and fs.
+const KB_EV_K = 8.617333262e-5         # Converts bath temperature to thermal energy in eV.
 
 
 const HBAR_EV_S = 6.582119569e-16
@@ -28,8 +26,7 @@ export HBAR_EV_S, HBAR_J_S, ELEMENTARY_CHARGE_C, EPS0_SI, SPEED_OF_LIGHT, DEBYE_
 
 const PACKAGE_ROOT = @__DIR__
 
-# Typed views of the shared settings. Paper defaults live only in settings.toml.
-# Field names are identical in the file, BR and MASH.
+# BR and MASH read the same physical inputs and schedules from settings.toml.
 Base.@kwdef struct ModelParameters
     E0::Float64
     E1::Float64
@@ -126,7 +123,7 @@ function config_from_dict(raw::AbstractDict)
         RunParameters,
         FigureParameters,
     )
-    # Unknown or missing fields usually indicate a misspelling, not a new model.
+    # Reject a misspelled parameter instead of silently using a different physical model.
     Set(keys(raw)) == Set(sections) ||
         error("Settings must contain exactly: $(join(sections, ", "))")
     values = map(sections, types) do key, T
@@ -149,10 +146,8 @@ function load_settings(path::AbstractString = settings_path())
     )
 end
 
-# Time discretisation shared by every dynamical route. The physical
-# outer integration step (dt_fs, 1 fs in production) and the stored-frame
-# cadence (frame_spacing_fs) are independent. Both the cadence and endpoint
-# must lie exactly on the integration lattice.
+# Integrate with the specified physical timestep and save on a separate cadence. Snapshot times and
+# the endpoint must lie on integration steps.
 
 """
 One propagation schedule: native (hbar/eV) and fs time steps, total step
@@ -180,7 +175,7 @@ function time_schedule(
 )
 
     dt_fs = Float64(time_step_fs)
-    # Invalid intervals or out-of-range snapshots would leave unrecorded frames.
+    # Requested times must be inside the propagation interval.
     isfinite(dt_fs) &&
     dt_fs > 0 &&
     isfinite(frame_spacing_fs) &&
@@ -194,7 +189,7 @@ function time_schedule(
 
     nsteps = round(Int, end_ratio)
     times = saved_times(Float64(end_fs), Float64(frame_spacing_fs); snapshots)
-    # Rounding a requested time off the integration lattice would mislabel a frame.
+    # Require an exact integration step for each saved time.
     all(t -> isapprox(t / dt_fs, round(t / dt_fs); atol = 1e-10, rtol = 0), times) ||
         error("Saved times must lie on the integration lattice")
     steps = round.(Int, times ./ dt_fs)

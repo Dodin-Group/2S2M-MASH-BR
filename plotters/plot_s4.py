@@ -1,4 +1,4 @@
-"""Figure A3 layout with the same coordinate readout as Figures 2 and 4."""
+"""Figure S4 uses the same coordinate readout as Figures 3 and 6."""
 
 from pathlib import Path
 import argparse
@@ -16,13 +16,11 @@ import numpy as np
 from matplotlib.cm import ScalarMappable
 from matplotlib.ticker import FuncFormatter
 
-# Uses separately calculated 3 ps endpoints, in MASH/PSBR/SBR order:
-# python3 plotters/plot_figureA3.py --fc fc_mash.npz fc_psbr.npz fc_sbr.npz \
-#     --rad rad_mash.npz rad_psbr.npz rad_sbr.npz
-# Only endpoint arrays remain in memory between input loads.
+# Use the six separately propagated 3 ps endpoints. The middle column is full phonon BR for FC and
+# partial-secular radiation with full phonon BR for illumination.
 
-# Frozen publication-renderer limits, shared across methods in (S0, S1) order.
-# Set MASH_BR_PLOT_SCALES=auto to pool the displayed endpoint maxima instead.
+# The (S0, S1) limits are shared across methods within a preparation. Auto mode pools the displayed
+# endpoint maxima.
 FC_LIMITS = (0.03731006563185841, 0.12728733050227065)
 RADIATION_LIMITS = (5.97218540406075e-6, 1.7959692888629726e-7)
 
@@ -137,7 +135,7 @@ def render(fc, radiation, destination: Path):
             s0.spines["top"].set_linewidth(0.80)
             s1.tick_params(bottom=False)
             if not signed:
-                s1.set_title(method, fontsize=23.0, pad=11.0)
+                s1.set_title("(PS)BR" if method == "PSBR" else method, fontsize=23.0, pad=11.0)
         center = row_bottom + 0.5 * pair_height
         figure.text(
             left - 0.041,
@@ -162,7 +160,7 @@ def render(fc, radiation, destination: Path):
         )
 
     destination.mkdir(parents=True, exist_ok=True)
-    stem = destination / "figA3_long_time_3ps"
+    stem = destination / "s4"
     figure.savefig(
         stem.with_suffix(".pdf"), dpi=300, bbox_inches="tight", pad_inches=0.035
     )
@@ -180,7 +178,7 @@ def load_final(path, key):
         return dict(
             x=source["x_grid"],
             phi_deg=np.rad2deg(source["phi_grid"]),
-            # Copy the endpoint so the full movie array can be released.
+            # Retain just the last coordinate map from each 3 ps history.
             rho=source[key][..., -1].copy(),
         )
 
@@ -188,7 +186,7 @@ def load_final(path, key):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--fc", type=Path, nargs=3, required=True, metavar=("MASH", "PSBR", "SBR")
+        "--fc", type=Path, nargs=3, required=True, metavar=("MASH", "BR", "SBR")
     )
     parser.add_argument(
         "--rad", type=Path, nargs=3, required=True, metavar=("MASH", "PSBR", "SBR")

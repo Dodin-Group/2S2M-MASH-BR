@@ -5,7 +5,7 @@ const RUN=get(ENV, "MASH_BR_RUN_ROOT", BASE)
 
 """
 Consume compact FC/radiation frames alongside matching BR matrices in time order.
-For each frame, commit the raw MASH operator and Figure 5 comparison record before
+For each frame, commit the raw MASH operator and Figure 8 comparison record before
 deleting its temporary trajectory inputs. BR files and raw MASH operators remain.
 Only radiation's comparison copies exclude the optical-ground row and column.
 """
@@ -20,20 +20,21 @@ function process_case(kind)
     basis=nothing
     GC.gc()
     temporary=joinpath(RUN, contract["temporary_path"])
-    counts=Dict(zip(contract["figure5_times_fs"], result["record_counts"]))
-    destination=joinpath(RUN, "output/paper/derived/figure5_records", kind)
+    times_key = haskey(contract, "operator_times_fs") ? "operator_times_fs" : "figure5_times_fs"
+    counts=Dict(zip(contract[times_key], result["record_counts"]))
+    destination=joinpath(RUN, "output/paper/derived/figure8_records", kind)
     matrices=joinpath(RUN, "output/paper/raw", kind*"_mash_operators")
     mkpath(destination)
     mkpath(matrices)
     with_matrix_streams(
-        joinpath(paper, "raw", kind*"_psbr.npz"),
+        Readout.quantum_input(joinpath(paper, "raw"), kind, "psbr"),
         joinpath(paper, "raw", kind*"_sbr.npz"),
     ) do psbr_stream, sbr_stream
-        # zip would silently discard the longer history if schedules diverged.
+        # Match the lengths of the two quantum histories before pairing their operators.
         psbr_stream.times==sbr_stream.times || error("PSBR/SBR operator schedules do not match")
         for (index, ((psbr_time_fs, psbr), (sbr_time_fs, sbr))) in
             enumerate(zip(psbr_stream, sbr_stream))
-            # Comparing different saved times would silently change the metric.
+            # Check that both matrices refer to the same physical snapshot.
             psbr_time_fs == sbr_time_fs || error("PSBR/SBR operator times do not match")
             frame_time_fs=Int(psbr_time_fs)
             haskey(counts, frame_time_fs) || continue
@@ -45,8 +46,7 @@ function process_case(kind)
             native_path=joinpath(matrices, "rho_"*lpad(frame_time_fs, 3, '0')*"fs.npy")
             npzwrite(native_path*".tmp", mash)
             mv(native_path*".tmp", native_path; force = true)
-            # Store the raw operator first. Ground removal belongs only to the
-            # radiative excited-manifold comparison, not the reconstruction.
+            # Save the MASH operator before the optical-ground projection specific to Figure 8(b).
             distances, metric=evaluate_superfidelity_metric(mash, psbr, sbr; ground_index)
             write_json(
                 joinpath(destination, "frame_"*lpad(index-1, 3, '0')*".json"),
@@ -83,7 +83,7 @@ function read_array(path, shape)
 end
 
 """
-Combine MASH snapshots/yield moments and BR coordinate data for Figure 2 or 4.
+Combine MASH snapshots/yield moments and BR coordinate data for Figure 3 or 6.
 Writes a renderer-ready NPZ plus preparation metadata and returns the NPZ path.
 Every requested snapshot must be present in both BR and MASH output.
 """
@@ -121,7 +121,7 @@ function prepare_mannouch_density(kind, output)
     raw=joinpath(RUN, "output/paper/raw")
     for method in ("psbr", "sbr")
         quantum_data=npzread(
-            joinpath(raw, kind*"_"*method*".npz"),
+            Readout.quantum_input(raw, kind, method),
             [
                 "time_step_fs",
                 "times_fs",
@@ -134,7 +134,8 @@ function prepare_mannouch_density(kind, output)
 
         times=vec(quantum_data["times_fs"])
         rho=quantum_data[kind=="fc" ? "rho_2d" : "rho_2d_radiative_response"]
-        # Comparing an interpolated BR frame with an exact MASH frame is asymmetric.
+        # Read the requested quantum and MASH times exactly; interpolation would compare different
+        # propagation histories.
         all(t -> t in times, snapshots) ||
             error("BR output lacks a requested snapshot. Rerun the quantum stage.")
         selected=cat([rho[:, :, :, findfirst(==(t), times)] for t in snapshots]...; dims = 4)
@@ -142,7 +143,7 @@ function prepare_mannouch_density(kind, output)
         payload[method*"_times_fs"]=times
         payload[method*"_yield"]=vec(quantum_data["quantum_yield"])
     end
-    stem=kind=="fc" ? "Figure2_FC_dynamics" : "Figure4_radiation"
+    stem=kind=="fc" ? "figure3_fc_dynamics" : "figure6_radiation"
     mkpath(output)
     destination=joinpath(output, stem*".npz")
     npzwrite(destination, payload)
@@ -162,7 +163,7 @@ function prepare_mannouch_density(kind, output)
     destination
 end
 
-"""Export six compact endpoint NPZs for A3 from a completed 3 ps Figure 2/4 run.
+"""Export six compact endpoint NPZs for SI Figure S4 from a completed 3 ps Figure 3/6 run.
 
 Only the final coordinate fields are copied. No propagation, smoothing or
 normalisation is performed. Radiation retains the signed gain-minus-loss response.
@@ -173,7 +174,7 @@ function export_endpoints(output; expected_time_fs = 3000.0)
         path = joinpath(RUN, "output/mash", kind)
         contract = TOML.parsefile(joinpath(path, "contract.toml"))
         result = TOML.parsefile(joinpath(path, "result.toml"))
-        # A file named as a 3 ps endpoint must not silently contain a shorter run.
+        # Require the actual 3000 fs endpoint for the long-time SI figure.
         contract["end_fs"] == expected_time_fs ||
             error("$kind MASH endpoint is not $expected_time_fs fs")
         g = contract["settings"]["grid"]
@@ -186,10 +187,10 @@ function export_endpoints(output; expected_time_fs = 3000.0)
             "times_fs"=>[Float64(expected_time_fs)],
             key=>density[1:2, :, :, i:i],
         )
-        for method in ("mash", "psbr", "sbr")
+        for method in ("mash", kind == "fc" ? "br" : "psbr", "sbr")
             if method != "mash"
                 raw = npzread(
-                    joinpath(RUN, "output/paper/raw/$(kind)_$(method).npz"),
+                    Readout.quantum_input(joinpath(RUN, "output/paper/raw"), kind, method),
                     ["times_fs", "x_grid", "phi_grid", key],
                 )
                 last(raw["times_fs"]) == expected_time_fs ||
@@ -213,18 +214,20 @@ function main()
     BLAS.set_num_threads(Threads.nthreads())
     kind=ARGS[1]
     out=length(ARGS)>1 ? abspath(ARGS[2]) : joinpath(RUN, "output/paper/figures")
-    fixed=joinpath(BASE, "readout/data/figure3_reference.npz")
+    fixed=joinpath(BASE, "readout/data/figure5_reference.npz")
     if kind in ("reconstruct-fc", "reconstruct-rad")
         process_case(split(kind, '-')[2])
+    elseif kind in ("wigner-fc", "wigner-rad")
+        println(Readout.prepare_wigner_plot(joinpath(RUN,"output"), split(kind,'-')[2], out))
     elseif kind in ("fc", "rad")
         println(prepare_mannouch_density(kind, out))
-    elseif kind=="figure3"
-        println(prepare_figure3_plot(fixed, joinpath(out, "figure3_plot_data.npz")))
-    elseif kind=="figure5"
+    elseif kind in ("operator-action", "figure3")
+        println(prepare_figure3_plot(fixed, joinpath(out, "figure5_plot_data.npz")))
+    elseif kind in ("operator-distances", "figure5")
         println(
             prepare_figure5_plot(
-                joinpath(RUN, "output/paper/derived/figure5_records"),
-                joinpath(RUN, "audit/figure5_config.json"),
+                Readout.saved_input(joinpath(RUN, "output/paper/derived"), "figure8_records", "figure5_records"),
+                Readout.saved_input(joinpath(RUN, "audit"), "figure8_config.json", "figure5_config.json"),
                 out,
             ),
         )

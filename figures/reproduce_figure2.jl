@@ -1,29 +1,23 @@
-"""Figure 2: FC propagation, four coordinate snapshots, and yields to the requested horizon."""
+"""Figure 2: all-parity vibronic spectrum and fixed-diabatic coordinate densities."""
 function figure2!(p)
-    need_dynamics_basis!(p)
-    need_phonon_factors!(p)
-    need_quantum!(p, "fc")
-    need_mash!(p, "fc")
-    # A combined run consumes FC's Figure 5 records before collecting radiation.
-    p.operators && need_operators!(p, "fc")
-
-    # Saved coordinate densities and yield moments -> four snapshots and curves.
-    stem="Figure2_FC_dynamics"
+    need_structure!(p)
+    # Resolve the structural eigenstates into potential cuts and sheet densities.
     stage!(
         p,
-        "figure2_data",
-        julia(p, "scripts/readout.jl", "fc"),
-        [data(p, "paper/figures/$stem.npz")];
-        dependencies = ["fc_quantum", "fc_mash"],
-        sources = ["scripts/readout.jl", "readout/PlotData.jl"],
+        "render_fig2_data",
+        julia(p, "scripts/run_quantum.jl", "eigenstructure"),
+        [data(p, "paper/derived/figure2_plot_data.npz")];
+        dependencies = ["structure"],
+        sources = ["scripts/run_quantum.jl", "TwoStateTwoMode.jl"],
     )
+    command = `$(Base.julia_cmd()) --project=$(joinpath(BASE,"plotters")) --threads=$(p.settings["run"]["threads"]) plotters/plot_figure2.jl`
     stage!(
         p,
-        "figure2",
-        python("plotters/plot_figure2.py"),
-        [data(p, "paper/figures/$stem.$ext") for ext in ("pdf", "png")];
-        dependencies = ["figure2_data"],
-        sources = ["plotters/plot_figure2.py", "plotters/dynamics.py", "plotters/display.py"],
+        "render_fig2",
+        command,
+        [data(p, "paper/figures/fig2.$ext") for ext in ("pdf", "png")];
+        dependencies = ["render_fig2_data"],
+        sources = ["plotters/plot_figure2.jl"],
     )
 end
 

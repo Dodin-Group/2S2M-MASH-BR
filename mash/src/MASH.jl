@@ -75,8 +75,7 @@ function refresh!(traj::Workspace, model::AbstractTwoStateModel)
     traj.diabatic_half_gap, traj.diabatic_coupling =
         evaluate!(traj.grad_half_gap, traj.grad_coupling, model, traj.q)
     traj.adiabatic_half_gap = hypot(traj.diabatic_half_gap, traj.diabatic_coupling)
-    # The adiabatic rotation and NAC divide by the gap. At degeneracy the
-    # representation is undefined, so continuing would generate invalid hops.
+    # An exact degeneracy makes the adiabatic rotation and the nonadiabatic coupling undefined.
     traj.adiabatic_half_gap > 1e-14 ||
         throw(DomainError(traj.adiabatic_half_gap, "Exact degeneracy: adiabatic basis undefined"))
     @inbounds @simd for j in eachindex(traj.q)
@@ -105,9 +104,8 @@ The factor 2 converts the published dOmega/(2pi) measure to the probability
 measure dOmega/(4pi). These signed weights stay fixed between source insertions.
 """
 @inline function initial_weights(s, a; trace = 1.0)
-    # Mannouch and Richardson, JCP 158, 104101 (2023), doi:10.1063/5.0139734:
-    # Implements the preparation-dependent population and coherence weights.
-    # Their uniform-spin average recovers the input electronic operator.
+    # The full-sphere average of these population and coherence weights recovers the prepared
+    # electronic operator (Mannouch and Richardson, JCP 158, 104101, doi:10.1063/5.0139734).
     coherence = a[1]*s[1]+a[2]*s[2]
     population = trace+a[3]*hemisphere(s[3])
     return 2*(abs(s[3])*population+coherence), 2population+3coherence
@@ -126,12 +124,12 @@ function rescale!(p, nac, mass, gap_change)
         d2 += nac[j]^2/mass[j]
         pd += p[j]*nac[j]/mass[j]
     end
-    # A zero NAC has no rescaling direction. Dividing by its norm would corrupt p.
+    # A vanishing nonadiabatic coupling supplies no direction in which to change the momentum.
     d2 > 0 || throw(DomainError(d2, "Hop without nonadiabatic coupling"))
     parallel = pd/sqrt(d2)
     target2 = parallel^2-2gap_change
-    # Insufficient parallel kinetic energy means reflection, not an imaginary
-    # outgoing momentum. This is the two-state MASH frustrated-hop rule.
+    # Reflect the parallel momentum when it cannot supply the energy of an uphill hop. The active
+    # surface stays the same.
     allowed = target2 >= 0
     newparallel = allowed ? copysign(sqrt(target2), parallel) : -parallel
     change = (newparallel-parallel)/sqrt(d2)

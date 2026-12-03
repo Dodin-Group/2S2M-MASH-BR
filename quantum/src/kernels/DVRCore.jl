@@ -50,7 +50,7 @@ T[i,i] = (1/2m) pi^2/(3 dx^2), T[i,j] = (1/2m) (-1)^(i-j) 2/((i-j)^2 dx^2).
 function KE_sinc(n::Int, dx::Float64, half_m_inv::Float64)
     T = zeros(Float64, n, n)
     coeff = half_m_inv / dx^2
-    # @inbounds: i, j run inside 1:n of the freshly allocated T
+    # Fill the sinc kinetic-energy matrix over its n tuning-grid nodes.
     @inbounds for i = 1:n
         T[i, i] = coeff * pi^2 / 3.0
         for j = (i+1):n
@@ -68,14 +68,13 @@ Fourier DVR kinetic energy for a periodic coordinate: the exact plane-wave
 energies (1/2m) k^2, k = 2 pi f / period, transformed to the grid.
 """
 function KE_fourier_periodic(n::Int, period::Float64, half_m_inv::Float64)
-    # FFT frequency ordering: 0, 1, ..., n/2, -(n/2 - 1), ..., -1
+    # Use Fourier mode order 0 through n/2, followed by the negative modes through -1.
     freqs = [k <= n ÷ 2 ? k : k - n for k = 0:(n-1)]
     k_vals = 2pi .* freqs ./ period
     ke = half_m_inv .* k_vals .^ 2
 
-    # T[j,l] depends only on d=j-l. Evaluating each signed displacement once
-    # gives the complete matrix with O(n^2) arithmetic and a fixed summation
-    # order for every displacement.
+    # Translational symmetry makes the torsional kinetic element depend only on j-l. Reuse the Fourier
+    # sum for each displacement.
     by_displacement = zeros(Float64, 2n - 1)
     @inbounds for d = (-(n-1)):(n-1)
         val = 0.0
@@ -135,4 +134,4 @@ function assemble_diabatic_hamiltonian(Tnuc, Vdia::Array{Float64,3})
     return vcat(rows...)
 end
 
-end # module DVRCore
+end # DVR kinetic operators

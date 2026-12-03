@@ -7,10 +7,9 @@ using Printf
 const GeometryBasics = CairoMakie.GeometryBasics
 
 const TARGET_MANUSCRIPT_PPI = parse(Float64, get(ENV, "MASH_BR_RASTER_PPI", "600"))
-# Figure 1 is reduced to 15.5971% of its standalone PDF size in the
-# manuscript. CairoMakie's rasterisation scale is measured relative to 96 ppi.
-const FIGURE1_MANUSCRIPT_SCALE = 192.0 / 1231.0
-const FIGURE1_RASTER_SCALE = TARGET_MANUSCRIPT_PPI * FIGURE1_MANUSCRIPT_SCALE / 96.0
+# Account for the structural figure's 15.5971% print reduction and CairoMakie's 96 ppi raster base.
+const FIGURE2_MANUSCRIPT_SCALE = 192.0 / 1231.0
+const FIGURE2_RASTER_SCALE = TARGET_MANUSCRIPT_PPI * FIGURE2_MANUSCRIPT_SCALE / 96.0
 
 CairoMakie.activate!()
 if isdefined(CairoMakie, :theme_latexfonts)
@@ -20,7 +19,7 @@ end
 to_fvec(a) = Float64.(vec(a))
 to_ivec(a) = Int.(vec(a))
 
-"""Draw the three selected eigenstates and PES from `prepare_figure1_plot_data` output."""
+"""Draw the three selected eigenstates and PES from `prepare_eigenstructure_plot_data` output."""
 function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font = 105)
     d = NPZ.npzread(npzpath)
 
@@ -59,8 +58,8 @@ function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font
     zcap1 = max(quantile(vec(P1_rows), 0.997), maximum(P1_rows) * 1e-6, Base.eps(Float64))
     Q0 = clamp.(P0_rows ./ zcap0, 0.0, 1.0)
     Q1 = clamp.(P1_rows ./ zcap1, 0.0, 1.0)
-    # Pooled 99.7th-percentile caps are shared by U/C/L separately on each sheet.
-    # Display only: 1% of the cap receives 14% intensity. No Gaussian smoothing.
+    # Pool U/C/L densities within each sheet for a 99.7th-percentile cap. One percent of the cap maps
+    # to 14 percent intensity, with no spatial smoothing.
     gamma = log(0.14) / log(0.01)
     Q0 .= Q0 .^ gamma
     Q1 .= Q1 .^ gamma
@@ -127,10 +126,8 @@ function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font
     hm1 = Any[]
     all_hm_axes = CairoMakie.Axis[]
 
-    # Preserve every sampled value in a piecewise-linear colour mesh, then
-    # rasterise only that field at the common manuscript-scale target. Keeping
-    # the axes and annotations vector avoids both a coarse 28 x 210 image and
-    # the artificial level boundaries produced by filled contours.
+    # Interpolate linearly between sampled field values; rasterise only that field. The axes and
+    # annotations remain vector graphics.
     n_x = length(x)
     n_phi = length(phi)
     grid_index(ix, iphi) = (ix - 1) * n_phi + iphi
@@ -188,7 +185,7 @@ function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font
             interpolate = true,
             lowclip = neutral_white,
             highclip = cool_purple,
-            rasterize = FIGURE1_RASTER_SCALE,
+            rasterize = FIGURE2_RASTER_SCALE,
         )
         h0 = CairoMakie.mesh!(
             ax0,
@@ -199,7 +196,7 @@ function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font
             interpolate = true,
             lowclip = neutral_white,
             highclip = deep_red,
-            rasterize = FIGURE1_RASTER_SCALE,
+            rasterize = FIGURE2_RASTER_SCALE,
         )
         push!(hm0, h0)
         push!(hm1, h1)
@@ -301,8 +298,8 @@ function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font
     CairoMakie.colgap!(left_gl, 3, 22)
     CairoMakie.colgap!(left_gl, 4, 22)
     CairoMakie.rowgap!(left_gl, 0)
-    # Match the visual rhythm of Figures 2 and 4: each inter-block gap is
-    # approximately 13% of one complete touching S1-over-S0 block height.
+    # Match the FC and radiative coordinate figures: the inter-row gap is about 13% of a stacked
+    # electronic pair.
     CairoMakie.rowgap!(left_gl, 2, 48)
     CairoMakie.rowgap!(left_gl, 4, 48)
 
@@ -482,8 +479,17 @@ function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font
 end
 
 root = get(ENV, "MASH_BR_RUN_ROOT", dirname(@__DIR__))
-npzpath = joinpath(root, "output/paper/derived/figure1_plot_data.npz")
+derived = joinpath(root, "output/paper/derived")
+npzpath = joinpath(derived, "figure2_plot_data.npz")
+if !isfile(npzpath) && isdir(derived)
+    # Identify a saved eigenstructure payload by its contents when its filename differs.
+    candidates = filter(readdir(derived; join=true)) do path
+        isfile(path) && endswith(path, "_plot_data.npz") &&
+            haskey(NPZ.npzread(path, ["visible_levels"]), "visible_levels")
+    end
+    length(candidates) == 1 && (npzpath = only(candidates))
+end
 outdir = get(ENV, "FIGURE_OUTPUT_DIR", joinpath(root, "output/paper/figures"))
-outpath = joinpath(outdir, "Figure1_vibronic_eigenstructure.pdf")
+outpath = joinpath(outdir, "fig2.pdf")
 
 plot_panel_from_npz(npzpath; outpath = outpath)

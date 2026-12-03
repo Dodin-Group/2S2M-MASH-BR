@@ -7,16 +7,15 @@ and denominator diagnostics. An unresolved error does not hide the yield itself.
 function yield_statistics(s, n)
 
     means = s[1:7, :, 1, 1]/n
-    # Sample variances can be slightly negative after subtracting nearly equal
-    # moment sums. Clip that roundoff before taking square roots.
+    # Clamp negative variance from floating-point cancellation before computing the standard error.
     variance = max.(0, (s[1:7, :, 1, 2]-n*means .^ 2)/(n*(n-1)))
     c, t = means[3, :], means[4, :]
     d = c+t
     covariance = (s[8, :, 1, 1]-n*c .* t)/(n*(n-1))
     ds = sqrt.(max.(0, variance[3, :]+variance[4, :]+2covariance))
     y = [den == 0 ? NaN : num/den for (num, den) in zip(t, d)]
-    # The delta-method ratio error is unreliable at an unresolved denominator.
-    # Keep the ratio itself. Report NaN only for its unresolved standard error.
+    # If the conditioned-yield denominator is unresolved, retain the ratio and flag its delta-method
+    # uncertainty as undefined.
     resolved = (d .> 0) .& (d .> 3ds)
     se = fill(NaN, length(d))
     se[resolved] = sqrt.(
@@ -28,14 +27,14 @@ function yield_statistics(s, n)
     (; mean = means, se_mean = sqrt.(variance), y, se, resolved, den = d, den_se = ds)
 end
 
-const FIGURE5_STEM = "Figure5_operator_discrepancy"
+const FIGURE8_STEM = "figure8_operator_discrepancy"
 const COMPARISON_PAIRS = ("MASH_PSBR", "MASH_SBR", "PSBR_SBR")
 
 """
 Assemble the requested FC/radiation comparison records into NPZ and TSV plot data.
 No dynamics, reconstruction or metric reevaluation occurs here. Returns the NPZ path.
 """
-function prepare_figure5_plot(records_root, config_path, output_dir; stem = FIGURE5_STEM)
+function prepare_figure5_plot(records_root, config_path, output_dir; stem = FIGURE8_STEM)
     config = read_json(config_path)
     payload = Dict{String,Any}()
     maximum_distance = 0.0

@@ -1,12 +1,13 @@
-using Random, LinearAlgebra, TOML
+using Random, LinearAlgebra, TOML, NPZ
+using MashBR.Readout
 using MashBR: TwoStateTwoMode, Bath, Launch
 using MashBR.Settings, .Bath, .Bath.MASH, .Bath.EventIntegrator, .Launch
 BLAS.set_num_threads(1)
 const BASE=dirname(@__DIR__)
 const RUN=get(ENV, "MASH_BR_RUN_ROOT", BASE)
 
-# One uniform variate selects a source bin. Clamp multiplication roundoff at
-# the upper endpoint so insertion cannot fall beyond the propagated horizon.
+# Sample the optical insertion uniformly over all midpoint intervals of the configured
+# radiation exposure, even when the last requested snapshot is earlier.
 source_bin(rng, nsteps) = min(floor(Int, nsteps*rand(rng)), nsteps-1)
 
 """
@@ -15,9 +16,8 @@ Mutates `stats`: seven first/second moments plus the cis-S0/trans-S1 cross momen
 needed for the ratio-estimator uncertainty. `traj` and `components` are unchanged.
 """
 function accumulate!(stats, frame, traj, components, stage)
-    # stats[observable,frame,stage,moment]: stage 1 is FC/gain, 2 is loss.
-    # Moment 1 stores sums, 2 square sums. Observable 8 stores only the
-    # cis-S0/trans-S1 product sum. Radiation yields use the gain stage.
+    # Accumulate the first two moments of seven observables at each saved time, separately for gain
+    # and loss. Entry eight stores the cis-S0/trans-S1 cross moment needed for the yield uncertainty.
     r00, r11, re01, im01=components
     phi=mod(traj.q[2]+pi/2, 2pi)-pi/2
     cis=abs(mod(phi+pi, 2pi)-pi)<pi/2
@@ -26,7 +26,7 @@ function accumulate!(stats, frame, traj, components, stage)
         stats[k, frame, stage, 1]+=values[k]
         stats[k, frame, stage, 2]+=values[k]^2
     end
-    # The ratio uncertainty needs the cis-S0/trans-S1 covariance as well.
+    # Include the covariance between cis-S0 and trans-S1 in the uncertainty of their population ratio.
     stats[8, frame, stage, 1]+=values[3]*values[4]
 end
 
@@ -38,7 +38,7 @@ with (x,phi,px,pphi,rho00,rho11,Re01,Im01), plus four loss components for :rad.
 Before radiation insertion the archive contains NaN sentinels. All stored weights
 are unnormalised ensemble contributions, not per-trajectory density operators.
 """
-function one_block(config, kind, dt_fs, nsteps, saved, count, first, seed, archive)
+function one_block(config, kind, dt_fs, nsteps, saved, count, first, seed, archive; launch_kind=kind)
     model=MolecularBath(config)
     traj=Workspace(model)
     dt=dt_fs/HBAR_EV_FS
@@ -51,7 +51,7 @@ function one_block(config, kind, dt_fs, nsteps, saved, count, first, seed, archi
     for trajectory = first:(first+count-1)
         local_trajectory=trajectory-first+1
         rng=Xoshiro(seed+trajectory)
-        w_pop, w_coh=sample_launch!(traj, model, rng, kind)
+        w_pop, w_coh=sample_launch!(traj, model, rng, launch_kind)
         event=kind==:fc ? -1 : source_bin(rng, nsteps)
         live=kind==:fc
         source_weight=1.0
@@ -82,9 +82,9 @@ function one_block(config, kind, dt_fs, nsteps, saved, count, first, seed, archi
             end
             step==nsteps && break
             if kind==:rad && step==event
-                # Midpoint quadrature for the paired optical source: both weighted
-                # contributions share one new spin and subsequent nuclear path.
-                # The source bin is a quadrature variable, not a photon arrival.
+                # Insert the weak optical source at the selected midpoint. Gain and loss share one new
+                # full-sphere spin and keep the incoming nuclear coordinates and momenta. Sampling the
+                # time integrates the stationary source.
                 event_step!(traj, model, halfstepper)
                 source_weight=radiation_rate(model, traj.q)*horizon
                 newspin=sample_spin(rng)
@@ -142,13 +142,13 @@ function compact_records(a::Array{Float64,3}, first::Int, frame::Int, config)
     buffer=Vector{UInt64}(undef, 4size(a, 3))
     used=0
     @inbounds for j in axes(a, 3)
-        # A NaN position marks a radiative trajectory before source insertion.
+        # Unilluminated trajectories have no optical contribution before their sampled insertion time.
         isnan(a[1, frame, j]) && continue
         qx=round(Int, (a[1, frame, j]-x0)/(dx/2))
-        # Only midpoints supported by the finite coordinate grid enter its kernel.
+        # Keep only tuning-coordinate midpoints inside the DVR reconstruction domain.
         0<=qx<nqx || continue
         qp=mod(round(Int, (a[2, frame, j]-phi0)/(dphi/2)), nqp)
-        # Modulo rounding at the upper momentum edge belongs to the last bin.
+        # Assign the periodic upper momentum edge to a valid momentum bin after rounding.
         px=min(floor(Int, mod(a[3, frame, j], 2pi/dx)*dx/(2pi)*npx), npx-1)
         pp=min(floor(Int, mod(a[4, frame, j], 2pi/dphi)*dphi/(2pi)*npp), npp-1)
         used+=1
@@ -165,7 +165,7 @@ end
 """
 Bin selected archive frames into raw (00,11,Re01,Im01) coordinate sums.
 Returns a 4 x Nx x Nphi x Nframe array, before division by trajectory count and
-cell area. Radiation uses gain minus loss. Figure 5 records use gain alone.
+cell area. Radiation uses gain minus loss. Figure 8 records use gain alone.
 """
 function compact_snapshots(
     a::Array{Float64,3},
@@ -180,7 +180,7 @@ function compact_snapshots(
 )
     histogram=zeros(4, nx, nphi, length(snapshot_indices))
     @inbounds for (i, f) in enumerate(snapshot_indices), j in axes(a, 3)
-        # No radiative response exists on a trajectory before its source event.
+        # Skip pre-insertion paths when histogramming the signed radiation response.
         isnan(a[1, f, j]) && continue
         ix=floor(Int, (a[1, f, j]-(x0-dx/2))/dx)+1
         ip=mod(floor(Int, (a[2, f, j]-phi0)/dphi+0.5), nphi)+1
@@ -193,6 +193,8 @@ function compact_snapshots(
     histogram
 end
 
+
+include("wigner_records.jl")
 
 """
 Propagate :fc or :rad in parallel 2000-trajectory batches using settings.toml.
@@ -210,6 +212,8 @@ function collect_case(kind::Symbol, ntraj::Int)
     finish=Int(dynamics[string(kind)*"_end_fs"])::Int
     snapshots=Float64.(vcat(figures[string(kind)*"_snapshots_fs"], finish))
     spacing=Int(dynamics["frame_spacing_fs"])
+    wigner_times = Int.(figures[string(kind)*"_snapshots_fs"])
+    wigner = get(ENV, "MASH_BR_WIGNER_"*uppercase(string(kind)), "0") == "1"
     record_operators=get(ENV, "MASH_BR_OPERATORS", "1")=="1"
     regular=Int.(saved_times(finish, spacing))
     times=sort(unique(vcat(regular, Int.(snapshots))))
@@ -221,7 +225,7 @@ function collect_case(kind::Symbol, ntraj::Int)
     path=joinpath(RUN, "output/mash", string(kind))
     temp=joinpath(RUN, "output/temporary", string(kind))
     mkpath(path)
-    record_operators && mkpath(temp)
+    (record_operators || wigner) && mkpath(temp)
     files=[joinpath(temp, "frame_$(t).bin") for t in ftimes]
     frame_streams=[open(file, "w") for file in files]
     frame_locks=[ReentrantLock() for _ in ftimes]
@@ -234,7 +238,7 @@ function collect_case(kind::Symbol, ntraj::Int)
         "end_fs"=>finish,
         "times_fs"=>times,
         "snapshot_times_fs"=>snapshots,
-        "figure5_times_fs"=>ftimes,
+        "operator_times_fs"=>ftimes,
         "settings"=>config,
         "estimator"=>"two-state MASH preparation-weighted population and coherence estimators; uniform auxiliary spins",
         "integration"=>"crossing-resolved symmetric Cayley splitting; midpoint radiative source insertion",
@@ -243,7 +247,7 @@ function collect_case(kind::Symbol, ntraj::Int)
         "compact_storage"=>"32-byte little-endian records: key UInt32, trajectory ID UInt32, rho00/Re01/Im01 Float64; invariant traces in separate file",
         "compact_normalization"=>"Unnormalised electronic weights; coordinate histograms use Ntotal; binned inverse-Wigner reconstruction uses Nvalid in-domain records, followed by comparison trace normalisation",
         "radiative_density"=>"gain minus loss",
-        "figure5_radiation"=>"gain; optical-ground row and column removed during comparison",
+        "optical_gain_readout"=>"gain; optical-ground row and column removed during comparison",
         "record_operators"=>record_operators,
         "temporary_path"=>relpath(temp, RUN),
     )
@@ -263,27 +267,30 @@ function collect_case(kind::Symbol, ntraj::Int)
     xmax=Float64(grid["x_hi"])::Float64
     dx=(xmax-x0)/(nx-1)
     dphi=2pi/nphi
+    wdir=wigner ? mktempdir(temp) : ""
     started=time()
     try
-        # Each batch owns its trajectory workspace. Only file appends and reduced
-        # ensemble sums are locked. Independent trajectories propagate concurrently.
+        # Propagate trajectories independently within each batch and lock only shared output records
+        # and ensemble sums.
         Threads.@threads :dynamic for b = 1:nb
             first=(b-1)*batch+1
             a=Array{Float64}(undef, kind==:fc ? 8 : 12, length(times), batch)
             s=one_block(config, kind, dt, nsteps, saved, batch, first, seed, a)
             h=compact_snapshots(a, snapshot_indices, kind==:rad, x0, phi0, dx, dphi, nx, nphi)
             tw=a[5, end, :]+a[6, end, :]
-            # Reject a numerically failed batch before its NaNs/Infs poison the
-            # ensemble sums. Pre-source radiation sentinels were excluded above.
+            # Check the final live electronic weights and accumulated observables for nonfinite values
+            # before adding a batch.
             all(isfinite, tw) && all(isfinite, s) && all(isfinite, h) || error("Nonfinite output")
             record_operators && (tracew[first:(first+batch-1)].=tw)
             for (i, f) in enumerate(fi)
+                # Figure 8(b) uses the MASH optical gain for its normalised excited-block comparison.
                 buffer=compact_records(a, first, f, config)
                 Base.lock(frame_locks[i]) do
                     write(frame_streams[i], buffer)
                     record_counts[i]+=length(buffer)÷4
                 end
             end
+            wigner && wigner_batch!(wdir, config, kind, wigner_times, snapshot_indices[1:end-1], first, batch, seed, dt, a, lk)
             Base.lock(lk) do
                 histogram_sum.+=h
                 histogram_sumsq.+=h .^ 2
@@ -308,8 +315,7 @@ function collect_case(kind::Symbol, ntraj::Int)
         record_operators && write_array(joinpath(temp, "trace_weights.bin"), tracew)
         area=dx*dphi
         density=histogram_sum ./ (ntraj*area)
-        # Batch-variance subtraction can round slightly below zero. Its standard
-        # error uses the nonnegative limit, not an imaginary square root.
+        # Remove negative roundoff in the batch variance before taking the sampling standard error.
         se=sqrt.(
             max.(0.0, (histogram_sumsq .- histogram_sum .^ 2 ./ nb) ./ (nb*(nb-1)*batch^2*area^2)),
         )
@@ -324,10 +330,16 @@ function collect_case(kind::Symbol, ntraj::Int)
             "record_counts"=>record_counts,
             "temporary_bytes"=>sum(filesize, files; init = 0)+8length(tracew),
         )
+        if wigner
+            BLAS.set_num_threads(Threads.nthreads())
+            finish_wigner(wdir, config, kind, wigner_times, ntraj, joinpath(path,"wigner.npz"))
+        end
         write_toml(joinpath(path, "result.toml"), result)
         println("COMPLETE ", kind, " ", round(result["wall_compute_s"]; digits = 2), " s")
     finally
         foreach(io->isopen(io) && close(io), frame_streams)
+        # Remove the temporary phase-space records. The saved Wigner kernels live outside wdir.
+        wigner && rm(wdir;recursive=true,force=true)
     end
 end
 

@@ -1,29 +1,30 @@
-"""Figure 3: dynamics-independent operator-action validation, using fixed projections."""
+"""Figure 3: FC propagation, four coordinate snapshots, and yields to the requested horizon."""
 function figure3!(p)
+    need_dynamics_basis!(p)
+    need_phonon_factors!(p)
+    need_quantum!(p, "fc")
+    need_mash!(p, "fc")
+    # Finish the FC operator comparison before starting radiation to release its temporary
+    # trajectories.
+    p.operators && need_operators!(p, "fc")
+
+    # Plot the FC coordinate densities at the selected times with the conditioned yield.
+    stem="figure3_fc_dynamics"
     stage!(
         p,
-        "figure3_data",
-        julia(p, "scripts/readout.jl", "figure3"),
-        [data(p, "paper/figures/figure3_plot_data.npz")];
-        sources = [
-            "readout/OperatorAction.jl",
-            "readout/Readout.jl",
-            "TwoStateTwoMode.jl",
-            "bath.jl",
-            "readout/data/figure3_reference.npz",
-            "scripts/readout.jl",
-        ],
+        "render_fig3_data",
+        julia(p, "scripts/readout.jl", "fc"),
+        [data(p, "paper/figures/$stem.npz")];
+        dependencies = ["fc_quantum", "fc_mash"],
+        sources = ["scripts/readout.jl", "readout/PlotData.jl"],
     )
     stage!(
         p,
-        "figure3",
+        "render_fig3",
         python("plotters/plot_figure3.py"),
-        [
-            data(p, "paper/figures/figure3_operator_validation_matrix_and_coordinate.$ext") for
-            ext in ("pdf", "png")
-        ];
-        dependencies = ["figure3_data"],
-        sources = ["plotters/plot_figure3.py"],
+        [data(p, "paper/figures/fig3.$ext") for ext in ("pdf", "png")];
+        dependencies = ["render_fig3_data"],
+        sources = ["plotters/plot_figure3.py", "plotters/dynamics.py", "plotters/display.py"],
     )
 end
 

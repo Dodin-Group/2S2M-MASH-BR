@@ -1,6 +1,7 @@
-# File orchestration for the molecular basis and BR calculations.
-# Physics constructors live at the package root. quantum/src holds the engines.
+# Build the common molecular basis and propagate both preparations with the phonon and optical
+# generators below.
 using MashBR: TwoStateTwoMode, Bath, Launch
+using MashBR.Readout: ci_vectors, ci_kernel
 using .TwoStateTwoMode, MashBR.Settings, .Bath, .Launch
 using .Bath: PollardFriesner, LawsonDriver
 using LinearAlgebra, Mmap, NPZ, JSON3, Dates
@@ -106,14 +107,14 @@ function build_br_factors(
     atomic_npzwrite(destination, payload)
     return destination
 end
-"""Only the all-parity structural DVR. Figure 1 needs no bath factors or dynamics."""
+"""Only the all-parity structural DVR. Figure 2 needs no bath factors or dynamics."""
 function build_structural_basis(config::StudyConfig; output_root)
     paths = ensure_run_directories(run_paths(output_root))
     basis = compute_structural_basis(config)
     atomic_npzwrite(paths.structural_basis, basis_payload(config, basis; purpose = "structure"))
 end
 
-"""Solve only the dynamics sector, or reuse the structural solve requested by Figure 1."""
+"""Solve only the dynamics sector, or reuse the structural solve requested by Figure 2."""
 function build_dynamic_basis(config::StudyConfig; output_root, from_structure::Bool = false)
     paths = ensure_run_directories(run_paths(output_root))
     basis =
@@ -122,7 +123,7 @@ function build_dynamic_basis(config::StudyConfig; output_root, from_structure::B
     atomic_npzwrite(paths.dynamic_basis, basis_payload(config, basis; purpose = "dynamics"))
 end
 
-# Coordinate/population fields shared by absolute states and radiative responses.
+# Allocate sheet densities, electronic populations and vibronic populations for each saved time.
 function _allocate_quantum_fields(basis::VibronicBasis, schedule::TimeSchedule)
     nframes = length(schedule.saved_steps)
     nstates = length(basis.energies)
@@ -133,10 +134,10 @@ function _allocate_quantum_fields(basis::VibronicBasis, schedule::TimeSchedule)
     )
 end
 
-function _allocate_quantum_output(basis::VibronicBasis, schedule::TimeSchedule, config::StudyConfig)
+function _allocate_quantum_output(basis::VibronicBasis, schedule::TimeSchedule, config::StudyConfig, kind)
     nstates = length(basis.energies)
-    # Coordinate snapshots include requested off-cadence times. Figure 5 keeps
-    # its common regular operator schedule, identical for BR and MASH.
+    # Coordinate and Wigner snapshots include the requested integer times. Figure 8 uses a regular
+    # cadence shared by the three methods.
     operator_schedule = time_schedule(
         last(schedule.times_fs),
         config.dynamics.frame_spacing_fs,
@@ -148,8 +149,7 @@ function _allocate_quantum_output(basis::VibronicBasis, schedule::TimeSchedule, 
     scratch = ""
     re = im = nothing
     if archive
-        # Disk-backed real/imaginary streams avoid keeping an entire operator
-        # history plus two NPZ conversion copies in RAM on long custom runs.
+        # Memory-map the real and imaginary histories separately for the operator comparison.
         parent=joinpath(get(ENV, "MASH_BR_RUN_ROOT", PACKAGE_ROOT), "output/temporary/br")
         mkpath(parent)
         scratch=mktempdir(parent)
@@ -157,13 +157,26 @@ function _allocate_quantum_output(basis::VibronicBasis, schedule::TimeSchedule, 
         re=open(io->Mmap.mmap(io, Array{Float64,3}, shape), joinpath(scratch, "real.bin"), "w+")
         im=open(io->Mmap.mmap(io, Array{Float64,3}, shape), joinpath(scratch, "imag.bin"), "w+")
     end
+    # Take the Wigner snapshot from the full state before ground subtraction or excitation
+    # conditioning, including off-cadence times.
+    wigner_times = get(ENV,"MASH_BR_WIGNER_"*uppercase(kind),"0") == "1" ?
+        getproperty(config.figures,Symbol(kind*"_snapshots_fs")) : Float64[]
+    wigner_frames = [findfirst(==(t), wigner_times) for t in schedule.times_fs]
+    sheets = isempty(wigner_times) ? nothing : ci_vectors(basis.x,basis.phi,basis.vectors,config.model)
+    wigner_kernel = zeros(ComplexF64,basis.nx,basis.nx,length(wigner_times))
     return merge(
+        (; wigner_times, wigner_frames, sheets, wigner_kernel),
         _allocate_quantum_fields(basis, schedule),
         (; re, im, scratch, operator_schedule, operator_frames),
     )
 end
 
 function _record_quantum_matrix!(output, rho, frame)
+    snapshot = output.wigner_frames[frame]
+    if !isnothing(snapshot)
+        # Figure 7 uses the full PSBR and SBR states, including the optical ground state.
+        output.wigner_kernel[:,:,snapshot] = ci_kernel(output.sheets,rho)
+    end
     output.re===nothing && return
     frame = output.operator_frames[frame]
     frame == 0 && return
@@ -178,7 +191,7 @@ function _release_quantum_output!(output)
     rm(output.scratch; recursive = true)
 end
 
-# Record one coordinate frame from its retained-basis density matrix.
+# Project the current vibronic density onto the two diabatic coordinate sheets.
 function _record_quantum_coordinate!(output, basis::VibronicBasis, rho, frame::Int)
     density = reconstruct_sheet_density(basis, rho)
     output.density[:, :, :, frame] .= density
@@ -187,10 +200,8 @@ function _record_quantum_coordinate!(output, basis::VibronicBasis, rho, frame::I
     return nothing
 end
 
-# Write one BR calculation's NPZ output: densities, populations, density
-# matrices (real/imag split for NPZ), quantum yields, grids, schedule and
-# integrator description. Radiation additionally stores the response,
-# conditioned excited density and optical rates.
+# Store populations, densities, yields and the propagation grid. Illumination also produces a signed
+# response, a conditioned excited density and optical rates.
 function _save_quantum_result(
     path::AbstractString,
     config::StudyConfig,
@@ -226,10 +237,14 @@ function _save_quantum_result(
         "time_step_native" => Float64[schedule.dt_native],
         "time_step_fs" => Float64[schedule.dt_fs],
         "density_matrix_integrator" => encode_string(
-            method == :psbr ? "fourth-order Lawson" : "secular population propagation",
+            method in (:br, :psbr) ? "fourth-order Lawson" : "secular population propagation",
         ),
         "selected_full_space_indices_1based" => Int64.(1:size(output.retained, 1)),
     )
+    if !isempty(output.wigner_times)
+        payload["wigner_kernel"] = output.wigner_kernel
+        payload["wigner_times_fs"] = output.wigner_times
+    end
     if output.re!==nothing
         payload["rho_re"]=output.re
         payload["rho_im"]=output.im
@@ -260,12 +275,11 @@ function _save_quantum_result(
     return path
 end
 
-# FC SBR: populations under the cached rate matrix, then
-# density matrices at the saved steps by attaching the analytically decayed
-# initial coherences (secular approximation).
+# FC SBR propagates diagonal populations with secular rates and independently damps the coherences
+# already in the FC launch.
 function _run_fc_sbr(config, basis, factors, schedule)
     launch = fc_initial_density(config, basis)
-    output = _allocate_quantum_output(basis, schedule, config)
+    output = _allocate_quantum_output(basis, schedule, config, "fc")
     requested = schedule.saved_steps
     lookup = schedule.step_to_frame
     saved = Vector{Vector{Float64}}(undef, length(requested))
@@ -295,11 +309,11 @@ function _run_fc_sbr(config, basis, factors, schedule)
     return output
 end
 
-# FC PSBR: the full density matrix with the factorised BR
-# right-hand side under fourth-order Lawson.
-function _run_fc_psbr(config, basis, factors, schedule)
+# FC BR propagates the complete density matrix with the full nonsecular phonon tensor using Lawson
+# RK4. There is no radiation in this calculation.
+function _run_fc_br(config, basis, factors, schedule)
     launch = fc_initial_density(config, basis)
-    output = _allocate_quantum_output(basis, schedule, config)
+    output = _allocate_quantum_output(basis, schedule, config, "fc")
     operators = factorized_operators(factors)
     workspace = PollardFriesner.BRWorkspace(length(basis.energies))
     rhs! = (drho, rho) -> PollardFriesner.apply_factorized_br_rhs!(drho, rho, operators, workspace)
@@ -321,15 +335,15 @@ function _run_fc_psbr(config, basis, factors, schedule)
 end
 
 """
-Run one Franck-Condon BR calculation (:sbr or :psbr) and write
-fc_<method>.npz. Inputs come from the basis/factors stage in output_root.
+Propagate the FC preparation with SBR or full nonsecular phonon BR.
 """
 function run_fc_quantum(
     config::StudyConfig = paper_config(),
-    method::Symbol = :psbr;
+    method::Symbol = :br;
     output_root::AbstractString = joinpath(PACKAGE_ROOT, "output"),
 )
-
+    method == :psbr && (method = :br)
+    method in (:br, :sbr) || throw(ArgumentError("Unknown FC method: $method"))
     paths = ensure_run_directories(run_paths(output_root))
     destination = joinpath(paths.raw_dir, "fc_$(method).npz")
     basis = load_vibronic_basis(paths.dynamic_basis)
@@ -342,14 +356,13 @@ function run_fc_quantum(
     )
     output =
         method == :sbr ? _run_fc_sbr(config, basis, factors, schedule) :
-        _run_fc_psbr(config, basis, factors, schedule)
+        _run_fc_br(config, basis, factors, schedule)
     _save_quantum_result(destination, config, method, :franck_condon, schedule, output)
     return destination
 end
 
-# Record one incoherent-radiation frame as the full state, the response
-# (state minus stationary optical-ground projector), and the trace-normalised
-# excited block. The response supplies Figure 4 maps and the excited block its yield.
+# Keep the full illuminated state for Figure 7. Subtract the stationary optical ground for the Figure
+# 6 maps and normalise the excited block for its yield.
 function _record_ground_quantum!(
     output,
     response,
@@ -374,7 +387,7 @@ function _record_ground_quantum!(
     excited[ground_index, :] .= 0
     excited[:, ground_index] .= 0
     promoted = real(tr(excited))
-    # Before any excitation there is no conditional excited state to normalise.
+    # Condition on excitation only once the excited block has positive trace.
     if promoted > 0
         excited ./= promoted
         conditional[:, :, :, frame] .= reconstruct_sheet_density(basis, excited)
@@ -382,15 +395,15 @@ function _record_ground_quantum!(
     return nothing
 end
 
-# Radiative SBR: populations under the excited-manifold phonon rates plus
-# independent optical-transition rates. Density matrices
-# are the population diagonals (the initial state has no coherences).
+# Radiative SBR combines secular phonon rates with independent Einstein transitions. From a ground
+# eigenstate its density stays diagonal.
 function _run_ground_sbr(config, basis, factors, radiative, schedule)
     ground_index = config.radiation.ground_index
     launch = ground_initial_density(basis, ground_index)
-    # The ground reference is stationary: transform it once, not once per frame.
+    # Project the stationary optical ground onto the coordinate grid once for every response
+    # subtraction.
     ground_density = reconstruct_sheet_density(basis, Diagonal(launch.p))
-    output = _allocate_quantum_output(basis, schedule, config)
+    output = _allocate_quantum_output(basis, schedule, config, "rad")
     response = _allocate_quantum_fields(basis, schedule)
     conditional = zeros(Float64, size(output.density))
     W = copy(factors.W_rate)
@@ -408,8 +421,8 @@ function _run_ground_sbr(config, basis, factors, radiative, schedule)
     )
     for index in eachindex(requested)
         p = saved[index]
-        # Preserve diagonal structure for coordinate readout. Only the saved
-        # Figure 5 operator buffer needs the full matrix representation.
+        # Use the population diagonal for spatial readout and materialise a dense operator only for
+        # the saved comparison history.
         rho = Diagonal(p)
         _record_ground_quantum!(
             output,
@@ -427,14 +440,13 @@ function _run_ground_sbr(config, basis, factors, radiative, schedule)
     return output, response, conditional
 end
 
-# Radiative PSBR: the full density matrix under the
-# excited-manifold phonon generator plus the parallel-dipole radiative
-# Lindblad terms, integrated with fourth-order Lawson.
+# Under illumination, add partial-secular optical jumps to the full excited-manifold phonon Redfield
+# generator in the Lawson right-hand side.
 function _run_ground_psbr(config, basis, factors, radiative, schedule)
     ground_index = config.radiation.ground_index
     launch = ground_initial_density(basis, ground_index)
     ground_density = reconstruct_sheet_density(basis, Diagonal(launch.p))
-    output = _allocate_quantum_output(basis, schedule, config)
+    output = _allocate_quantum_output(basis, schedule, config, "rad")
     response = _allocate_quantum_fields(basis, schedule)
     conditional = zeros(Float64, size(output.density))
     operators = factorized_operators(factors)
@@ -442,6 +454,7 @@ function _run_ground_psbr(config, basis, factors, radiative, schedule)
     rad_workspace = Bath.RadiativeWorkspace(length(basis.energies), radiative.n_bright)
     rhs! = function (drho, rho)
         PollardFriesner.apply_factorized_br_rhs!(drho, rho, operators, br_workspace)
+        # Only the optical term uses the partial-secular ground/excited block construction.
         Bath.apply_radiative_rhs!(drho, rho, radiative, rad_workspace)
         return nothing
     end
@@ -515,18 +528,18 @@ function run_rad_quantum(
     return destination
 end
 
-"Write the Figure 1 renderer input NPZ from the structural basis."
-function prepare_figure1_plot_data(
+"Write the Figure 2 renderer input NPZ from the structural basis."
+function prepare_eigenstructure_plot_data(
     config::StudyConfig = paper_config();
     output_root::AbstractString = joinpath(PACKAGE_ROOT, "output"),
 )
     paths = ensure_run_directories(run_paths(output_root))
     source = paths.structural_basis
-    destination = joinpath(paths.derived_dir, "figure1_plot_data.npz")
+    destination = joinpath(paths.derived_dir, "figure2_plot_data.npz")
 
     basis = load_vibronic_basis(source)
 
-    payload = figure1_plot_payload(config, basis)
+    payload = eigenstructure_plot_payload(config, basis)
     atomic_npzwrite(destination, payload)
     return destination
 end
@@ -548,7 +561,7 @@ function main(args = ARGS)
     elseif stage=="factors"
         build_br_factors(config; output_root = root)
     elseif stage in ("fc", "rad")
-        for method in (:sbr, :psbr)
+        for method in (:sbr, stage == "fc" ? :br : :psbr)
             f=stage=="fc" ? run_fc_quantum : run_rad_quantum
             method_started=time()
             f(config, method; output_root = root)
@@ -561,8 +574,8 @@ function main(args = ARGS)
             )
             flush(stdout)
         end
-    elseif stage=="figure1-data"
-        prepare_figure1_plot_data(config; output_root = root)
+    elseif stage=="eigenstructure"
+        prepare_eigenstructure_plot_data(config; output_root = root)
     else
         error("Unknown quantum stage: $stage")
     end

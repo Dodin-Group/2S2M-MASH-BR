@@ -1,4 +1,4 @@
-# One front door for the paper defaults or a customised subset of Figures 1-5.
+# Run the selected manuscript figures, or all seven with the paper settings.
 using MashBR: PaperWorkflow
 using .PaperWorkflow
 

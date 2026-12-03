@@ -15,7 +15,7 @@ import ..PollardFriesner
 
 export propagate_density_matrix_lawson!
 
-# Stage and slope buffers for one Lawson RK4 step (all N x N).
+# Reuse the four density-matrix slope buffers for one fourth-order Lawson step.
 struct LawsonWorkspace
     k1::Matrix{ComplexF64}
     k2::Matrix{ComplexF64}
@@ -32,8 +32,8 @@ end
 
 @inline function dissipative_rhs!(destination, rho, rhs!, omega)
     rhs!(destination, rho)
-    # the supplied production RHS contains -i omega .* rho. Remove that
-    # coherent term because Lawson treats it analytically through the phases
+    # Subtract the Hamiltonian commutator from the supplied right-hand side here. The Lawson phase
+    # factors already propagate it exactly.
     @. destination += 1im * omega * rho
     return nothing
 end

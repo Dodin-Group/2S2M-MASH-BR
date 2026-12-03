@@ -1,11 +1,9 @@
-# Shared paper settings. Energies: eV, times: fs, angles: radians.
-# The supplied readout and Figure 3 primitives are specific to this model/grid.
-# Supported custom runs vary horizons, snapshots, saved cadence and trajectory
-# count. Changing the model/grid requires adapting the fixed readout primitives.
+# Paper inputs use eV, fs and radians. The fixed operator-action primitives use the stated model and
+# grid; times, trajectories and saved cadence can be varied separately.
 [run]
-# Use multiples of 2000, with at least two batches for sampling uncertainties.
+# Form at least two complete 2000-trajectory batches to estimate sampling uncertainty.
 trajectories = 10000000
-# Auto uses at most eight workers and never exceeds the available CPU threads.
+# Select up to eight available CPU threads automatically.
 threads = "auto"
 
 [model]
@@ -28,9 +26,8 @@ phi_lo = -1.5707963267948966
 phi_hi = 4.7123889803846900
 
 [basis]
-# Figure 1 uses both parity sectors. Dynamics uses only positive parity.
-# The fixed 856-state count ends 1.410 meV above the nominal 3 eV boundary.
-# Metadata only. expected_states, not this nominal cutoff, selects the basis.
+# Both parities contribute to the structural spectrum. Dynamics retains 856 positive-parity states,
+# the last 1.410 meV above the nominal cutoff.
 energy_cutoff_ev = 3.0
 expected_states = 856
 structural_states = 2578
@@ -41,24 +38,24 @@ eta_x = 0.025
 eta_phi = 0.050
 omega_c_x = 0.190
 omega_c_phi = 0.035
-# MASH: 80 modes per channel, equal capped reorganisation-energy increments,
-# with each continuum truncated at ten times its exponential cutoff.
+# Discretise each MASH phonon bath by equal reorganisation-energy increments up to ten cutoff
+# frequencies.
 maximum_x = 1.90
 maximum_phi = 0.350
 modes_per_channel = 80
 
 [radiation]
-# Condon dipole and band-constant photon occupation shared by every transition.
+# Use the same Condon dipole and mean photon occupation throughout the retained optical band.
 dipole_debye = 10.0
 photon_occupation = 3.8e-3
 intensity_scale = 1.0
 ground_index = 1
 
 [dynamics]
-# Nominal outer interval. MASH may subdivide locally to resolve crossings.
+# The stated timestep is the outer interval; MASH refines it locally at a crossing.
 time_step_fs = 1.0
-# Saved-output cadence, independent of the integration step. Always include the endpoint.
-# CLI schedules use integer fs. Radiation Figure 5 excludes t=0 (no excitation).
+# Include the propagation endpoint on the saved time grid. Figure 8(b) starts after t=0, when
+# excitation can be conditioned.
 frame_spacing_fs = 2.0
 fc_end_fs = 150.0
 rad_end_fs = 250.0

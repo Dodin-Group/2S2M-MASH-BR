@@ -1,15 +1,7 @@
-# Dynamics-independent operator-action validation for Figure 3.
-# The fixed input holds 44 primitive kets projected into all 856 retained states,
-# their coordinate transforms, optical rates and correlation-derived FC actions.
-# It contains no MASH matrix and is not a 44-state dynamical truncation.
-# scripts/build_figure3_reference.jl prepares these projections once from an
-# eigenbasis. Rendering needs no runtime DVR solve, trajectories or factor cache.
-#
-# Columns are the FC state plus its Hamiltonian/phonon increment, the common
-# optical-ground projector plus each of the three independent source increments,
-# and the PSBR-only normalised preparation difference. dt_fs scales the actions.
-# These are linearised states, not integrated trajectories or positivity repairs.
-# The final column uses the initial FC state, before its phonon/Hamiltonian action.
+# Figure 5 uses 44 primitive kets projected onto all 856 vibronic states. Build them once with
+# scripts/build_figure5_reference.jl. The columns compare a one-step FC increment, three independent
+# optical source increments and the normalised FC minus PSBR optical preparation before FC
+# propagation.
 
 """Matrix and coordinate diagonal of exactly the same retained operator K*C*K'."""
 function figure3_project(kets, coordinate_kets, C)
@@ -25,8 +17,8 @@ function figure3_excited(kets, coordinate_kets, ground, ground_coordinate, C)
     G = coordinate_kets-ground_coordinate*transpose(overlap)
     rho, coordinate = figure3_project(K, G, C)
     population = real(tr(rho))
-    # Conditioning an absent or nonpositive excited weight would invent a shape.
-    population > 0 || error("Figure 3 preparation has no positive excited weight")
+    # Condition on an excited block only if it carries positive weight.
+    population > 0 || error("Figure 5 preparation has no positive excited weight")
     rho/population, coordinate/population
 end
 
@@ -38,9 +30,8 @@ function compute_figure3_operators(source; dt_fs = 1.0)
     K, G = data["kets"], data["coordinate_kets"]
     n, nk = size(K)
     f, g, q = index["fc"], index["ground"], index["optical_gain"]
-    # g=e1 in the coupled vibronic eigenbasis, not a pure diabatic S0 ket.
-    # This common displayed reference differs from the analytic harmonic
-    # nuclear vacuum used in the independent MASH source.
+    # Use the coupled vibronic ground eigenstate for the common displayed reference. The independent
+    # MASH source uses the lower-surface harmonic vacuum.
     C0 = zeros(ComplexF64, nk, nk)
     C0[f, f]=1
     D = zeros(ComplexF64, nk, nk)
@@ -66,7 +57,8 @@ function compute_figure3_operators(source; dt_fs = 1.0)
     ground, ground_grid = K[:, g], G[:, g]
     sbr = complex.(Matrix(Diagonal(dt_fs*rates))) + (1-dt_fs*sum(rates))*(ground*ground')
     sbr_grid = dt_fs*vec(data["sbr_gain_coordinate"]) + (1-dt_fs*sum(rates))*abs2.(ground_grid)
-    # The PSBR-only preparation comparison excludes the subsequent FC action.
+    # Compare the initial FC preparation with the PSBR optical preparation before applying any FC
+    # phonon increment.
     fc_prepared, fc_prepared_grid = figure3_excited(K, G, ground, ground_grid, C0)
     rad_prepared, rad_prepared_grid = figure3_excited(K, G, ground, ground_grid, Cpsbr)
     matrices = cat(
@@ -109,14 +101,8 @@ function pool_magnitude(a, block)
 end
 
 function prepare_figure3_plot(source, destination)
-    # Rebuild via: julia --project=. --threads=8 scripts/readout.jl figure3
-    # Render via: python3 plotters/plot_figure3.py
-    # Raw complex operators and signed coordinate diagonals are saved separately
-    # from display arrays. Modulus is applied AFTER coordinate transformation.
-    # All upper panels use one LogNorm after amplitude scaling: FC by its maximum
-    # after the action, radiation by dt*max(r_i), preparation difference by 1. The ground
-    # entry saturates. Each lower sheet uses its own maximum: shape, not relative
-    # population. No Gaussian filter or power-law contrast is applied.
+    # Form the signed differences before transforming to coordinates and taking moduli. Scale FC by
+    # its post-action maximum, radiation by dt*max(r_i), and each displayed sheet by its own maximum.
     started = time()
     data = compute_figure3_operators(source)
     raw, coordinates = data["matrices"], data["coordinate_panels_signed"]
@@ -127,7 +113,7 @@ function prepare_figure3_plot(source, destination)
         matrices[i, :, :] = pool_magnitude(raw[i, :, :], block)/(i==1 ? fc : i==5 ? 1.0 : rad)
     end
     scales = maximum(abs.(coordinates); dims = (3, 4))
-    # An identically zero sheet should remain zero, not become NaN on display.
+    # Leave an empty electronic sheet at zero when normalising the display.
     display = abs.(coordinates) ./ ifelse.(scales .== 0, 1.0, scales)
     mkpath(dirname(destination))
     npzwrite(
@@ -142,7 +128,7 @@ function prepare_figure3_plot(source, destination)
             "coordinate_scales"=>dropdims(scales; dims = (3, 4)),
         ),
     )
-    npzwrite(joinpath(dirname(destination), "figure3_raw_operators.npz"), data)
+    npzwrite(joinpath(dirname(destination), "figure5_raw_operators.npz"), data)
     area = (data["x"][2]-data["x"][1])*deg2rad(data["phi_deg"][2]-data["phi_deg"][1])
     write_json(
         destination*".json",
@@ -155,7 +141,7 @@ function prepare_figure3_plot(source, destination)
             "trajectory_inputs"=>false,
             "stored_MASH_operator_input"=>false,
             "ground_reference"=>"fixed optical-ground dyad; harmonic vacuum defines only the independent MASH source",
-            "difference"=>"PSBR-only preparation comparison: normalised initial FC excited block minus normalised PSBR radiative excited block; no MASH input",
+            "difference"=>"FC minus radiative PSBR preparation: normalised initial FC excited block minus normalised PSBR radiative excited block; no MASH input",
             "operator_traces"=>[real(tr(raw[i, :, :])) for i = 1:5],
             "coordinate_trace_errors"=>[
                 abs(sum(coordinates[i, :, :, :])*area-real(tr(raw[i, :, :]))) for i = 1:5

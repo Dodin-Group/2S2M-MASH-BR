@@ -57,15 +57,15 @@ function build_hamiltonian_2S2M(; Nx::Int, Nphi::Int, x_range, params::TwoStateT
     phi, dphi, period = DVRCore.periodic_grid(params.phi_lo, params.phi_hi, Nphi)
 
     Nd = Nx * Nphi
-    # dimensionless tuning mode has 1/(2m) = omega_x/2 (Hahn-Stock). The
-    # torsion uses its physical inverse mass
+    # The dimensionless tuning coordinate has inverse mass omega_x. Use the torsional inverse mass for
+    # phi.
     Tx = DVRCore.KE_sinc(Nx, dx, 0.5 * params.omega_x)
     Tphi = DVRCore.KE_fourier_periodic(Nphi, period, 0.5 / params.mass_phi)
     Tnuc = DVRCore.kron_sum([Tx, Tphi])
 
     Vdia = zeros(Float64, 2, 2, Nd)
     q = zeros(Float64, 2)
-    # @inbounds: ix/ip run inside the grid dimensions, idx maps them into 1:Nd
+    # Flatten each (x, phi) node into its DVR index, with phi varying fastest.
     @inbounds for ix = 1:Nx, ip = 1:Nphi
         a = idx(ix, ip, Nphi)
         q[1] = x[ix]
@@ -100,8 +100,8 @@ end
 
 "Return bare molecular (diagonal half-gap, interstate coupling) at (x,phi)."
 @inline function molecular_terms(m, q)
-    # Fused hot-loop form of diabatic_potential. Keep its arithmetic order to
-    # preserve trajectory paths at grazing crossings. Tests compare both forms.
+    # Evaluate the same diabatic terms as diabatic_potential. Keep the arithmetic order at grazing
+    # crossings, where roundoff can change a hop.
     x=q[1]
     a=1-cos(q[2])
     v0=m.E0+m.W0/2*a+m.omega_x/2*x*x
@@ -116,8 +116,8 @@ The vacuum retains its continuum normalisation. FC is normalised on the grid.
 These packets are independent of the coupled DVR ground eigenvector.
 """
 function operator_reference_packets(model, x_points, phi_points, area)
-    # Independent analytic re-derivation for Figure 3, not a trajectory launch.
-    # Keep it independent so the operator check can detect preparation mistakes.
+    # Derive the reference packet independently of the trajectory launch so Figure 5 can test its
+    # preparation.
     massx, massphi = 1/model["inverse_mass_x"], 1/model["inverse_mass_phi"]
     wx = sqrt((model["omega_x"]-2model["lambda"]^2/(model["E1"]-model["E0"]))/massx)
     wp = sqrt(model["W0"]/(2massphi))
@@ -128,8 +128,8 @@ function operator_reference_packets(model, x_points, phi_points, area)
     (; vacuum, fc_packet, sx, sp)
 end
 
-# Vibronic basis construction: build the 2S2M DVR Hamiltonian, solve its exact
-# reflection-parity blocks for Figure 1, or only the positive block for dynamics.
+# Resolve both reflection parities for Figure 2 and positive parity for the propagated vibronic
+# states.
 
 """
 A verified set of retained vibronic eigenstates: DVR grids, ascending
@@ -154,14 +154,12 @@ struct VibronicBasis
     next_relative_energy_ev::Union{Nothing,Float64}
 end
 
-# The fixed-count production manifold includes one state 1.410 meV above
-# the nominal 3 eV boundary. This reported margin is metadata, not a second
-# state-selection rule. derive_dynamic_basis retains expected_states entries.
+# Keep the lowest 856 positive-parity states. The last lies 1.410 meV above the nominal cutoff; the
+# count selects the manifold.
 const BASIS_CUTOFF_BOUNDARY_TOLERANCE_EV = 2.0e-3
 const PARITY_PURITY_TOLERANCE = 1.0e-8
 
-# Full-space permutation implementing phi -> -phi on every x node and both
-# electronic sheets. Flat DVR vectors store phi fastest.
+# Reflect phi about the cis minimum separately on each x node and electronic sheet.
 function vibronic_reflection_permutation(nx::Int, phi::AbstractVector, phi_lo::Real, phi_hi::Real)
     torsional = reflection_permutation(phi, phi_lo, phi_hi)
     nphi = length(phi)
@@ -186,8 +184,8 @@ function parity_expectations(config::StudyConfig, basis::VibronicBasis)
     return expectations
 end
 
-# Build the full all-parity sinc/Fourier DVR Hamiltonian sampled on the
-# configured coordinate grid.
+# Combine the sinc kinetic energy in x, Fourier kinetic energy in phi and two-state diabatic potential
+# on the DVR grid.
 function _build_full_dvr_hamiltonian(config::StudyConfig)
     model = build_hamiltonian_2S2M(
         Nx = config.grid.nx,
@@ -198,9 +196,8 @@ function _build_full_dvr_hamiltonian(config::StudyConfig)
     return model, model.H
 end
 
-# Map retained eigenvectors back to the full space, canonicalise signs,
-# verify residuals and orthogonality against hard thresholds, package as a
-# VibronicBasis.
+# Restore the full DVR vectors, set their signs and check residuals and orthogonality before saving
+# them.
 function _basis_from_eigenpairs(model, eigenpairs, retained::Int, parity::Symbol)
     reduced_vectors = eigenpairs.vectors[:, 1:retained]
     vectors = Matrix(reduced_vectors)
@@ -212,11 +209,11 @@ function _basis_from_eigenpairs(model, eigenpairs, retained::Int, parity::Symbol
         gram[index, index] -= 1.0
     end
     orthogonality = maximum(abs, gram)
-    # An inaccurate eigenpair would change every subsequent transition frequency
-    # and matrix element. Stop before it becomes a propagation basis.
+    # A residual above tolerance makes the corresponding transition energies and couplings unreliable.
     maximum(residuals) < 5e-9 ||
         error("maximum eigenpair residual $(maximum(residuals)) is too large")
-    # A nonorthogonal basis invalidates traces and the projected BR generator.
+    # The retained vectors must be orthonormal for traces and matrix elements to have their usual
+    # meaning.
     orthogonality < 5e-9 || error("maximum orthogonality error $orthogonality is too large")
     next_energy =
         length(eigenpairs.values) > retained ?
@@ -287,7 +284,7 @@ function compute_structural_basis(config::StudyConfig)
     return _basis_from_eigenpairs(model, eigenpairs, count, :all)
 end
 
-"""Solve the positive-parity dynamics sector without computing Figure 1's spectrum."""
+"""Solve the positive-parity dynamics sector without computing Figure 2's spectrum."""
 function compute_dynamic_basis(config::StudyConfig)
     model, H = _build_full_dvr_hamiltonian(config)
     permutation =
@@ -296,13 +293,13 @@ function compute_dynamic_basis(config::StudyConfig)
     block = sparse(transpose(positive) * H * positive)
     dropzeros!(block)
     retained = config.basis.expected_states
-    # An extra eigenvalue records the cutoff margin. Only retained states propagate.
+    # Solve one extra level to measure the separation at the edge of the propagated manifold.
     pairs = dense_partial_eigenpairs(block, min(retained + 1, size(block, 1)))
     eigenpairs = (values = pairs.values, vectors = positive * pairs.vectors[:, 1:retained])
     return _basis_from_eigenpairs(model, eigenpairs, retained, :positive)
 end
 
-# Per-state S0/S1 electronic weights of a basis.
+# Sum each eigenvector's probability separately on S0 and S1.
 function electronic_weights(basis::VibronicBasis)
     nd = basis.nx * basis.nphi
     s0 = vec(sum(abs2, @view(basis.vectors[1:nd, :]); dims = 1))
@@ -310,10 +307,8 @@ function electronic_weights(basis::VibronicBasis)
     return (; s0, s1)
 end
 
-# Figure 1's U/C/L indices plus potential-energy cuts on x=0. C uses the mean
-# crossing energy sampled at the nearest phi nodes. U uses the upper-surface
-# maximum minus the ground-state offset defined below. Stored indices are
-# one-based. The figure displays U above C above L.
+# Choose C near the crossing energy on the sampled torsional grid and U relative to the upper-surface
+# maximum. Save one-based U/C/L indices and the x=0 cuts for Figure 2.
 function representative_ucl_states(config::StudyConfig, basis::VibronicBasis)
     p = config.model
     phi = basis.phi
@@ -353,8 +348,8 @@ function representative_ucl_states(config::StudyConfig, basis::VibronicBasis)
     )
 end
 
-# Squared DVR coefficients of one eigenstate, reshaped to (x,phi) per sheet.
-# These sum to electronic weights. Divide by dx*dphi to obtain a density.
+# Squaring the DVR coefficients gives probability per grid cell on each sheet. Divide by dx*dphi for
+# probability density.
 function state_density(basis::VibronicBasis, state::Int)
 
     nd = basis.nx * basis.nphi
@@ -365,10 +360,8 @@ function state_density(basis::VibronicBasis, state::Int)
     )
 end
 
-# NPZ payload for a basis cache: grids, energies, eigenvectors, electronic
-# weights, quality metrics, and the model parameters (a cache is
-# self-describing). A "structure" purpose additionally records the Figure 1
-# representative states and PES cuts.
+# Save the Hamiltonian parameters, grid, eigenpairs, sheet weights and accuracy checks together. The
+# structural basis also carries the three Figure 2 states and potential cuts.
 function basis_payload(config::StudyConfig, basis::VibronicBasis; purpose::String)
     weights = electronic_weights(basis)
     payload = Dict{String,Any}(
@@ -422,18 +415,16 @@ function basis_payload(config::StudyConfig, basis::VibronicBasis; purpose::Strin
     end
     return payload
 end
-# Observables computed from retained-basis states or gridded densities:
-# fixed-diabatic coordinate densities, cis/trans projections, and conditioned yields.
-# Density arrays follow the package convention
-# `(sheet, x, phi[, frame])` with sheet 1 = S0, sheet 2 = S1.
+# Project the vibronic state onto S0/S1 coordinate densities and the cis/trans regions used for the
+# yield. Axes are sheet, x, phi and optionally time.
 
-# S0 and S1 sheet wavefunction blocks of a basis (views, no copy).
+# Split the retained eigenvectors into their two fixed-diabatic electronic components.
 function sheet_wavefunctions(basis::VibronicBasis)
     nd = basis.nx * basis.nphi
     return @view(basis.vectors[1:nd, :]), @view(basis.vectors[(nd+1):2nd, :])
 end
 
-# Reshape a flat phi-fastest grid vector into the basis's (x, phi) matrix.
+# Convert phi-fastest DVR coefficients to a map indexed by x and phi.
 reshape_grid(values::AbstractVector, basis::VibronicBasis) =
     permutedims(reshape(values, basis.nphi, basis.nx), (2, 1))
 
@@ -445,8 +436,8 @@ Returns (2, nx, nphi).
 """
 function reconstruct_sheet_density(basis::VibronicBasis, rho::AbstractMatrix)
     psi0, psi1 = sheet_wavefunctions(basis)
-    # The DVR eigenvectors are real, so only Re(rho) contributes to this
-    # coordinate diagonal. Imaginary coherences remain in the stored operator.
+    # Real DVR vectors make the imaginary coherences cancel in a coordinate diagonal. Keep them in the
+    # full operator.
     real_rho = real.(rho)
     function one_sheet(psi)
         transformed = psi * real_rho
@@ -475,20 +466,20 @@ function sheet_populations(density::AbstractArray{<:Real,3}, dx::Real, dphi::Rea
     return [sum(@view density[s, :, :]) * dx * dphi for s = 1:2]
 end
 
-# Wrap an angle into [-pi, pi), the signed displacement from the cis minimum.
+# Measure signed torsional displacement from cis on the periodic interval [-pi, pi).
 function wrapped_phi(phi::Real)
     return mod(Float64(phi) + pi, 2pi) - pi
 end
 
-# Fraction of one angle assigned to the cis region: 1 inside |phi| < pi/2,
-# 0 outside, 1/2 exactly on the boundary so boundary points split evenly.
+# Give the cis side unit weight for |phi| < pi/2 and split a point on the boundary evenly between cis
+# and trans.
 function cis_weight(phi::Real)
     distance = abs(wrapped_phi(phi))
     isapprox(distance, pi / 2; atol = 1e-12, rtol = 0.0) && return 0.5
     return distance < pi / 2 ? 1.0 : 0.0
 end
 
-# Per-grid-point cis and trans weights (cis + trans == 1 everywhere).
+# The cis and trans projectors partition the angular grid with unit total weight at every node.
 function cis_trans_weights(phi::AbstractVector)
     cis = [cis_weight(value) for value in phi]
     return cis, 1.0 .- cis
@@ -516,7 +507,7 @@ end
 function quantum_yield(density::AbstractArray{<:Real,3}, x, phi)
     projected = cis_trans_sheet_populations(density, x, phi)
     denominator = projected[1, 1] + projected[2, 2]
-    # No positive cis-S0/trans-S1 population means no defined conditional yield.
+    # The conditioned yield is undefined when its cis-S0 plus trans-S1 denominator vanishes.
     return denominator > 0 ? projected[2, 2] / denominator : NaN
 end
 
@@ -524,8 +515,7 @@ end
 function quantum_yield_curve(densities::AbstractArray{<:Real,4}, x, phi)
     return [quantum_yield(@view(densities[:, :, :, frame]), x, phi) for frame in axes(densities, 4)]
 end
-# Bundle the grids, retained sheet wavefunctions, and model parameters the
-# launch and radiative constructors need.
+# Share the grids and sheet-resolved eigenvectors between state preparation and optical coupling.
 function quantum_runtime(config::StudyConfig, basis::VibronicBasis)
     psi0, psi1 = sheet_wavefunctions(basis)
     return (
@@ -538,15 +528,13 @@ function quantum_runtime(config::StudyConfig, basis::VibronicBasis)
     )
 end
 
-# Numerical Figure 1 payload. Rendering lives in plotters/plot_figure1.jl.
+# Assemble the numerical input for the vibronic eigenstructure in Figure 2.
 
 const EV_TO_WAVENUMBER_MANUSCRIPT = 8065.544005
 
-# Figure 1 renderer input from the all-parity structural basis: per-state
-# torsional marginals and S1 fractions, the three representative state
-# densities, the diabatic/adiabatic PES cuts in manuscript wavenumber units,
-# and the model parameters.
-function figure1_plot_payload(config::StudyConfig, basis::VibronicBasis)
+# Reduce each eigenstate to a torsional marginal and local S1 fraction. Save the three selected
+# densities and both potential cuts in inverse centimetres.
+function eigenstructure_plot_payload(config::StudyConfig, basis::VibronicBasis)
 
     representatives = representative_ucl_states(config, basis)
     row_states = Int[representatives.upper, representatives.crossing, representatives.lower]
@@ -556,13 +544,12 @@ function figure1_plot_payload(config::StudyConfig, basis::VibronicBasis)
     marginal_s1 = zeros(Float64, basis.nphi, nstates)
     nd = basis.nx * basis.nphi
     for iphi = 1:basis.nphi
-        # Fixed-phi stripe of the phi-fastest flat grid ordering.
+        # Select the same torsion across all tuning-coordinate nodes of the flattened grid.
         indices = iphi:basis.nphi:nd
         marginal_s0[iphi, :] .= vec(sum(abs2, @view(psi0[indices, :]); dims = 1))
         marginal_s1[iphi, :] .= vec(sum(abs2, @view(psi1[indices, :]); dims = 1))
     end
-    # A vanishing marginal carries no electronic fraction. Avoid 0/0 in the
-    # colour data for grid points with negligible wavefunction support.
+    # Where the torsional marginal vanishes there is no S1 fraction to colour.
     marginal_fraction = marginal_s1 ./ max.(marginal_s0 .+ marginal_s1, eps(Float64))
 
     P0_rows = zeros(Float64, 3, basis.nx, basis.nphi)
@@ -644,6 +631,6 @@ export TwoStateTwoModeParams,
     sheet_populations,
     quantum_yield_curve,
     quantum_runtime,
-    figure1_plot_payload,
+    eigenstructure_plot_payload,
     operator_reference_packets
 end

@@ -1,15 +1,15 @@
-#= Build the compact fixed projection input, not a MASH result.
+#= Build the independent fixed projections for the preparation comparison.
 
 This maintenance script uses an existing eigenbasis once. The FC phonon action
 is constructed directly from the bath correlation, without a BR factor cache.
-Normal Figure 3 production uses neither a runtime DVR nor trajectory outputs.
+Normal Figure 5 production uses neither a runtime DVR nor trajectory outputs.
 The input contains 44 projected primitive kets, not five density matrices.
 =#
 include("run_quantum.jl")
 using MashBR: Readout
 using .Readout, MashBR.Settings, TOML
 
-function build_figure3_reference()
+function build_figure5_reference()
     BLAS.set_num_threads(Threads.nthreads())
     started = time()
     config = paper_config()
@@ -82,13 +82,12 @@ function build_figure3_reference()
         "sigma_x"=>[sx],
         "sigma_phi"=>[sp],
     )
-    path = joinpath(BASE, "readout/data/figure3_reference.npz")
+    path = joinpath(BASE, "readout/data/figure5_reference.npz")
     temporary = path * ".tmp.npz"
     npzwrite(temporary, payload)
     result = compute_figure3_operators(temporary)
 
-    # The production factors enter only this comparison, never the reference
-    # construction above. A mismatch must not silently alter the independent input.
+    # Use the production factors only to check the independently calculated phonon action.
     Bplus = Bath.build_Bplus_matrices(basis.energies, phonons)
     Pp, Pm, Lp, Lm, omega =
         PollardFriesner.build_factorized_br_ingredients(Aops, Bplus, basis.energies)
@@ -118,13 +117,13 @@ function build_figure3_reference()
         grid = vec(permutedims(result["coordinate_panels_signed"][i, :, :, :], (3, 2, 1)))
         push!(coordinate_errors, maximum(abs, direct-grid))
     end
-    # Without these agreements the compressed reference would not represent the
-    # declared BR generator or the same top/bottom operator.
+    # Verify that the projected reference represents the same physical action in eigenbasis and
+    # coordinate space.
     fc_error<1e-12 && rad_error<1e-18 && maximum(coordinate_errors)<1e-12 ||
-        error("Figure 3 fixed projection disagrees with its defining operators")
+        error("Figure 5 fixed projection disagrees with its defining operators")
     mv(temporary, path; force = true)
     write_json(
-        joinpath(RUN, "audit/figure3_reference.json"),
+        joinpath(RUN, "audit/figure5_reference.json"),
         Dict(
             "primitive_kets"=>length(names),
             "stored_MASH_matrix"=>false,
@@ -141,5 +140,5 @@ function build_figure3_reference()
 end
 
 if abspath(PROGRAM_FILE)==@__FILE__
-    build_figure3_reference()
+    build_figure5_reference()
 end

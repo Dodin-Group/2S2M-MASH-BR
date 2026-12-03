@@ -1,9 +1,6 @@
-# Binary producer: scripts/mash_collect.jl, compact_records. On the supported
-# little-endian platforms each record is UInt32 key, UInt32 trajectory, then
-# Float64 rho00, Re01, Im01 (32 bytes). trace_weights.bin is one Float64 per
-# trajectory, with rho11=trace-rho00. Arrays use Julia's column-major ordering.
-# BR stores rho_re/rho_im as (state,state,frame), with rho_times_fs separately.
-# Raw MASH operators are complex (state,state) NPY files, one per saved time.
+# Each little-endian 32-byte MASH record carries two UInt32 indices (bin, trajectory) followed by
+# Float64 rho00, Re01 and Im01. Recover rho11 from the per-trajectory trace. Quantum histories use
+# column-major (state,state,frame) real/imaginary arrays with rho_times_fs.
 """One 32-byte record: finite-grid key, zero-based trajectory ID and three weights."""
 struct CompactRecord
     key::UInt32
@@ -32,14 +29,13 @@ function with_frame(f, path, ntraj, expected_count)
     try
         f(CollectedFrame(records, traces))
     finally
-        # Mmap finalizers release mappings before their committed input is removed.
+        # Release the frame mappings before disposing of the consumed trajectory records.
         finalize(records)
         finalize(traces)
     end
 end
 
-# NPZ 0.4 supplies the NPY parser and ZipFile streams. Read just one matrix
-# slice at a time, without extracting or loading an entire BR trajectory.
+# Stream one vibronic matrix at a time from the NPZ so an entire BR history need not fit in memory.
 struct MatrixStream{Z,R,I}
     archive::Z
     real_stream::R

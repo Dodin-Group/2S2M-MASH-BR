@@ -9,8 +9,7 @@ export reflection_permutation,
     eigenpair_residuals
 const PARITY_SECTOR_MINIMUM_BUFFER = 64
 
-# Permutation mapping every torsional grid point to its image under
-# phi -> -phi (modulo the period) on the reflection-symmetric DVR grid.
+# Map each periodic torsional node to its partner at -phi.
 function reflection_permutation(phi::AbstractVector, phi_lo::Real, phi_hi::Real)
     period = Float64(phi_hi - phi_lo)
     wrap(value) = Float64(phi_lo) + mod(value - Float64(phi_lo), period)
@@ -22,9 +21,8 @@ function reflection_permutation(phi::AbstractVector, phi_lo::Real, phi_hi::Real)
 end
 
 
-# Sparse isometries whose columns span the positive- and negative-parity
-# sectors of an involutory permutation. Fixed points, when present on custom
-# grids, belong only to the positive sector.
+# Build the isometries for the two reflection sectors. A reflection-fixed node belongs to the positive
+# sector only.
 function parity_sector_transforms(permutation::AbstractVector{<:Integer})
     dimension = length(permutation)
 
@@ -70,8 +68,7 @@ function parity_sector_transforms(permutation::AbstractVector{<:Integer})
 end
 
 
-# Fix the arbitrary sign of each eigenvector deterministically (entry of
-# largest magnitude made positive). This keeps cached bases reproducible.
+# Fix each arbitrary eigenvector sign by making its largest-magnitude coefficient positive.
 function canonicalize_eigenvectors!(vectors::AbstractMatrix{<:Real})
     for column in axes(vectors, 2)
         pivot = argmax(abs.(view(vectors, :, column)))
@@ -80,9 +77,7 @@ function canonicalize_eigenvectors!(vectors::AbstractMatrix{<:Real})
     return vectors
 end
 
-# Materialise one parity block at a time and ask LAPACK for only the requested
-# lowest eigenpairs. Sequential sector solves bound peak dense storage to one
-# half-sized Hamiltonian plus its retained vectors.
+# Diagonalise one reflection sector at a time and request only its lowest eigenpairs.
 function dense_partial_eigenpairs(H, count::Int)
 
     dense = Matrix(H)
@@ -90,12 +85,8 @@ function dense_partial_eigenpairs(H, count::Int)
     return (values = Float64.(factorization.values), vectors = Float64.(factorization.vectors))
 end
 
-# Project the DVR Hamiltonian through exact reflection-parity isometries, solve
-# both reduced symmetric blocks, and merge their energies globally. Each block
-# is computed beyond half the requested total. If the merged cutoff exhausts
-# either partial sector spectrum, that sector alone is enlarged until the
-# cutoff is bracketed. This guarantees the lowest global `count` states without
-# assuming equal state counts in the two parity sectors.
+# Merge the two parity spectra in energy order. Expand a sector if the provisional cutoff reaches its
+# last available eigenvalue so the global lowest count is complete.
 function parity_block_eigenpairs(H, permutation::AbstractVector{<:Integer}, count::Int)
     dimension = size(H, 1)
 
@@ -155,8 +146,7 @@ function parity_block_eigenpairs(H, permutation::AbstractVector{<:Integer}, coun
     return (values = selected_values, vectors = vectors)
 end
 
-# Residuals |H v - lambda v| for every eigenpair, in blocks to bound the
-# memory of the dense products.
+# Measure the residual norm of each DVR eigenpair in blocks to limit memory use.
 function eigenpair_residuals(
     H,
     vectors::AbstractMatrix,

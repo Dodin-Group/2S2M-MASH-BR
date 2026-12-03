@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Render Figures 2 and 4 from Julia-prepared coordinate densities and yields.
+"""Render Figures 3 and 6 from Julia-prepared coordinate densities and yields.
 
-Each complete S1-over-S0 coordinate block has a 1.2:1 footprint. Figure 2
-uses the Figure 1 sequential sheet colours, while Figure 4 retains the signed
+Each complete S1-over-S0 coordinate block has a 1.2:1 footprint. Figure 3
+uses the Figure 2 sequential sheet colours, while Figure 6 retains the signed
 radiative-response convention. The lower strip contains the method-resolved
 conditioned quantum yield, already calculated from unfiltered data in Julia.
 """
@@ -33,8 +33,7 @@ from display import (
 
 
 TARGET_MANUSCRIPT_PPI = float(os.environ.get("MASH_BR_RASTER_PPI", "600"))
-# The figure PDFs are reduced by these fixed factors when placed at
-# text width. Rendering at target * scale gives the requested effective ppi.
+# Scale the standalone raster resolution for the figure's reduction to manuscript width.
 FIGURE2_MANUSCRIPT_SCALE = 300.0 / 633.0
 FIGURE4_MANUSCRIPT_SCALE = 300.0 / 636.0
 FIGURE2_RASTER_DPI = TARGET_MANUSCRIPT_PPI * FIGURE2_MANUSCRIPT_SCALE
@@ -45,9 +44,8 @@ METHOD_STYLES = {
     "PSBR": {"marker": "x", "linestyle": "--", "linewidth": 1.35},
     "SBR": {"marker": "s", "linestyle": ":", "linewidth": 1.65},
 }
-# Frozen scale limits carried by the approved publication renderer, not estimates
-# of the current run. Their numerical calibration is not a dynamical parameter.
-# MASH_BR_PLOT_SCALES=auto pools displayed maxima across methods and snapshots.
+# Share the paper's fixed limits across like electronic sheets. Auto mode instead pools the selected
+# methods and times.
 FC_LIMITS = (1.5980565746552360e-2, 1.8350439435286137e-1)
 RAD_LIMITS = (1.4105765867617269e-7, 4.008732990144023e-8)
 STATE_LABEL_POSITION = (0.06, 0.88)
@@ -87,10 +85,9 @@ def setup_style() -> None:
 
 
 def plot_yield_panel(
-    axis, curves, snapshot_times_fs, snapshot_labels, end_time_fs, uncertainty=None
+    axis, curves, snapshot_times_fs, snapshot_labels, end_time_fs, uncertainty=None, *, is_fc_panel
 ) -> None:
     nonzero_label_index = 0
-    is_fc_panel = any(abs(time) <= 1.0e-12 for time in snapshot_times_fs)
     label_offset_scale = end_time_fs / (150.0 if is_fc_panel else 250.0)
     for snapshot_time, snapshot_label in zip(snapshot_times_fs, snapshot_labels):
         axis.axvline(
@@ -102,16 +99,14 @@ def plot_yield_panel(
         )
         if snapshot_time > 1.0e-12:
             if is_fc_panel and nonzero_label_index < 2:
-                # Keep the 20 and 70 fs labels on a common baseline and
-                # wholly inside the interval following their own guide.
+                # Place the early FC time labels inside their guide intervals on a common baseline.
                 label_x = snapshot_time + label_offset_scale
                 label_y = 0.91
                 label_fontsize = 15.0
                 horizontal_alignment = "left"
                 vertical_alignment = "top"
             else:
-                # Keep the label just after its guide line, including the
-                # final 100 fs FC snapshot.
+                # Offset each time label from its guide, including the final FC snapshot.
                 label_x = snapshot_time + 2.0 * label_offset_scale
                 label_y = 0.055
                 label_fontsize = 15.0
@@ -120,7 +115,7 @@ def plot_yield_panel(
             if snapshot_time > 0.82 * end_time_fs:
                 label_x = snapshot_time - 0.01 * end_time_fs
                 horizontal_alignment = "right"
-                # Endpoint labels stay inside the plot and above its legend.
+                # Keep the endpoint labels clear of the yield legend.
                 label_y = 0.91 - 0.18 * (nonzero_label_index % 2)
                 vertical_alignment = "top"
             axis.text(
@@ -151,7 +146,7 @@ def plot_yield_panel(
             markersize=4.0,
             markerfacecolor="white" if method != "PSBR" else "none",
             markeredgewidth=0.9,
-            label=method,
+            label="BR" if is_fc_panel and method == "PSBR" else method,
             zorder=3,
         )
     axis.set_xlim(0.0, end_time_fs)
@@ -175,7 +170,7 @@ def plot_yield_panel(
             markersize=5.0,
             markerfacecolor="white" if method != "PSBR" else "none",
             markeredgewidth=0.9,
-            label=method,
+            label="BR" if is_fc_panel and method == "PSBR" else method,
         )
         for method in METHODS
     ]
@@ -255,8 +250,7 @@ def plot_density_axis(
 def add_colorbars(fig, axes, limits, signed: bool) -> None:
     heatmap_top = axes[(METHODS[0], 0, 1)].get_position().y1
     heatmap_bottom = axes[(METHODS[-1], 0, 0)].get_position().y0
-    # Put each state label immediately below the pointed lower end of its
-    # colour bar. This is deliberately independent of the lower phi labels.
+    # Identify each electronic sheet under its own pointed colour bar.
     state_label_y = heatmap_bottom - 0.0175
     for state in (1, 0):
         x_position = COLORBAR_CENTERS[state] - 0.5 * COLORBAR_WIDTH
@@ -304,8 +298,7 @@ def add_colorbars(fig, axes, limits, signed: bool) -> None:
             )
         )
         colorbar.ax.yaxis.get_offset_text().set_visible(False)
-        # Centre the multiplication glyph itself over the pointed tip. The
-        # power-of-ten factor then reads naturally to its right.
+        # Centre the multiplication sign on the tip and set its power of ten to the right.
         tip_y = float(np.max(colorbar.outline.get_path().vertices[:, 1]))
         color_axis.annotate(
             r"$\times$",
@@ -411,8 +404,7 @@ def render_figure(
                     fontsize=21.0,
                 )
 
-    # Preserve horizontal positions while setting the physical footprint of
-    # each touching S1/S0 pair to a 1.2:1 width-to-height ratio.
+    # Each touching S1-over-S0 density pair has a 1.2:1 width-to-height ratio.
     fig.canvas.draw()
     target_pair_aspect = 1.2
     reference_axis = axes[(METHODS[0], 0, 1)]
@@ -461,7 +453,7 @@ def render_figure(
         target_times,
         time_labels,
         yield_end_time_fs,
-        uncertainty,
+        uncertainty, is_fc_panel=not signed,
     )
 
     fig.canvas.draw()
@@ -499,10 +491,13 @@ def render_figure(
         top = axes[(method, 0, 1)].get_position().y1
         bottom = axes[(method, 0, 0)].get_position().y0
         stack_center = 0.5 * (top + bottom)
+        fc_br = not signed and method == "PSBR"
+        # The manuscript sets the short FC label 0.7 pt below the stack centre.
+        label_y = stack_center - 0.7 / (72 * fig.get_figheight()) if fc_br else stack_center
         fig.text(
             row_label_x,
-            stack_center,
-            method,
+            label_y,
+            "BR" if fc_br else method,
             rotation=90,
             ha="center",
             va="center",
@@ -536,12 +531,16 @@ def render_figure(
 
 
 def main(kind):
-    """Draw Figure 2 (fc) or 4 (rad) from its Julia-prepared payload."""
+    """Draw Figure 3 (fc) or 6 (rad) from its Julia-prepared payload."""
     base = Path(__file__).resolve().parents[1]
     output = Path(os.environ.get("FIGURE_OUTPUT_DIR", base / "output/paper/figures"))
     fc = kind == "fc"
-    stem = output / ("Figure2_FC_dynamics" if fc else "Figure4_radiation")
-    with np.load(stem.with_suffix(".npz"), allow_pickle=False) as z:
+    stem = output / ("figure3_fc_dynamics" if fc else "figure6_radiation")
+    older = output / ("Figure2_FC_dynamics.npz" if fc else "Figure4_radiation.npz")
+    payload = stem.with_suffix(".npz")
+    if not payload.is_file() and older.is_file():
+        payload = older
+    with np.load(payload, allow_pickle=False) as z:
         runs = {
             m: dict(rho=z[m.lower() + "_density"], x=z["x"], phi_deg=z["phi_deg"])
             for m in ("MASH", "PSBR", "SBR")
@@ -552,6 +551,7 @@ def main(kind):
         snapshots = z["snapshots_fs"]
         lower, upper = z["mash_yield_lower"], z["mash_yield_upper"]
         end_time = float(z["end_time_fs"][0])
+    stem = output / ("fig3" if fc else "fig6")
     setup_style()
     limits = coordinate_limits(runs, FC_LIMITS if fc else RAD_LIMITS, not fc)
     render_figure(

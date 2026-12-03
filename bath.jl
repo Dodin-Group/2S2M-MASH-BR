@@ -17,10 +17,9 @@ using .MASH
 import .MASH: evaluate!, refresh!, hemisphere, diab_to_ad, ad_to_diab
 import .EventIntegrator: smooth_step!, electronic_half
 
-# 1. FC BR: continuum phonons and their retained-basis factors.
-# Retain the real one-sided bath correlation and omit its imaginary principal-value
-# part (bath-induced energy shifts). Bplus contains an auxiliary pi which the
-# generic BR factorisation divides out once.
+# Full phonon BR uses the real, one-sided bath correlation for each independent bath. The imaginary
+# principal-value shift is omitted. Bplus includes a factor of pi removed once in the Redfield
+# factors.
 
 
 
@@ -66,9 +65,9 @@ end
 
 @inline function bose_n_beta(w::Float64, beta::Float64)
     x=beta*w
-    # Negligible thermal occupation is set to zero before exp can overflow.
+    # The Bose occupation tends to zero at high transition energy.
     x>500 && return 0.0
-    # The classical limit avoids cancellation in exp(x)-1 for a tiny argument.
+    # Use the small-gap thermal limit where subtracting one from the exponential loses precision.
     x<1e-10 && return 1.0/x
     1.0/(exp(x)-1.0)
 end
@@ -81,7 +80,7 @@ omega here is the transition energy gap Delta_ij, not a frequency in fs^-1.
 Bplus/pi is the real one-sided bath-correlation transform.
 """
 @inline function Bplus_element(omega::Float64, spec::ContinuumOhmicBathSpec)
-    # J(w)n(w) has a finite limit although the individual factors are 0 and Inf.
+    # At zero gap the Ohmic spectrum and Bose occupation have a finite product.
     omega==0.0 && return pi*spec.eta/spec.beta
     w=abs(omega)
     Jw=spectral_density_ohmic_exp(w, spec)
@@ -133,7 +132,7 @@ struct BRFactorCache
     W_rate::Matrix{Float64}
 end
 
-# Continuum phonon-bath configuration matching the study's phonon settings.
+# Use the continuum bath strengths, cutoffs and temperature from the shared paper settings.
 function continuum_phonon_config(config::StudyConfig)
     p = config.phonon
     return make_continuum_phonon_bath_config(
@@ -145,10 +144,8 @@ function continuum_phonon_config(config::StudyConfig)
     )
 end
 
-# NPZ payload of the factor cache: eigenbasis coupling operators, Bplus
-# factors, the factorised PSBR blocks, the directional SBR rate matrix
-# (zero column sums checked), bath metadata, and the basis dimensions
-# the factors were built from.
+# Store the two full phonon Redfield factors and the SBR directional rates in the retained vibronic
+# basis. Save the bath and basis metadata alongside them.
 function br_factor_payload(config::StudyConfig, basis::VibronicBasis)
     nd = basis.nx * basis.nphi
     psi1 = @view basis.vectors[(nd+1):2nd, :]
@@ -162,8 +159,7 @@ function br_factor_payload(config::StudyConfig, basis::VibronicBasis)
             basis.energies,
         )
     W = PollardFriesner.secular_rate_matrix_from_Bplus([A_x, A_phi], [Bplus_x, Bplus_phi])
-    # The rate columns must close. A failed closure introduces artificial
-    # population creation/loss before any propagation takes place.
+    # Zero column sums ensure that the phonon population equation conserves total probability.
     maximum(abs, vec(sum(W; dims = 1))) < 1e-12 ||
         error("directional SBR rate matrix failed probability closure")
 
@@ -204,7 +200,7 @@ function br_factor_payload(config::StudyConfig, basis::VibronicBasis)
     )
 end
 
-# Convert a loaded factor cache into the dense PSBR operator blocks.
+# Assemble the dense operators for the full nonsecular phonon generator from the saved factors.
 function factorized_operators(factors::BRFactorCache)
     return PollardFriesner.factorized_br_operators(
         Aops = [factors.A_x, factors.A_phi],
@@ -238,7 +234,7 @@ function phonon_action_ket(A, energies, bath, ket)
     for j in eachindex(ket), i in eachindex(ket)
         delta = energies[i]-energies[j]
         if iszero(delta)
-            # J(w)*n(w) has the finite Ohmic limit eta/beta at zero energy gap.
+            # At a vanishing Bohr frequency the thermal Ohmic weight tends to eta/beta.
             gamma = bath.eta/bath.beta
         else
             w = abs(delta)
@@ -250,11 +246,8 @@ function phonon_action_ket(A, energies, bath, ket)
     result
 end
 
-# 2. FC MASH: harmonic discretisation and coupling forces.
-# Thermal initial sampling is in launch.jl.
-# The force/step methods specialise the generic MASH interface on this molecule.
-# Fusing their two-coordinate and harmonic-bath loops avoids temporary gradients
-# on ordinary steps. The generic crossing solver rebuilds them at hops.
+# MASH represents the two phonon continua by explicit harmonic modes. These forces enter ordinary
+# propagation and the crossing calculation; launch.jl samples their thermal Wigner distribution.
 
 
 
@@ -292,8 +285,8 @@ Equal increments of capped reorganisation energy discretise each Ohmic
 continuum with exponential cutoff. Returns a model without sampling.
 """
 function MolecularBath(config)
-    # The capped reorganisation energy fixes both couplings and
-    # counterterms. Keep the 1/pi consistent with BR's Bplus/pi convention.
+    # Use the capped reorganisation energy for both the couplings and the counterterm, with the same
+    # 1/pi convention as phonon BR.
     c=config["model"]
     b=config["phonon"]
     r=config["radiation"]
@@ -402,8 +395,8 @@ function smooth_step!(traj, m::MolecularBath, dt, active, coeff)
     sp0=0.0
     sx1=0.0
     sp1=0.0
-    # First bath coupling kick, followed by the harmonic bath flow. Accumulate
-    # old/new collective bath coordinates to avoid full gradient arrays.
+    # Apply the coupling half-kick and harmonic bath evolution, accumulating the collective
+    # coordinates at both endpoints.
     @inbounds @simd for j = 3:length(traj.q)
         q0=traj.q[j]
         sx0+=m.cx[j]*q0
@@ -416,8 +409,8 @@ function smooth_step!(traj, m::MolecularBath, dt, active, coeff)
         sp1+=m.cphi[j]*q1
     end
     fx, force_phi=molecular_force(m, x0, sn0, a0, sx0, sp0, k0, d0, r0, active)
-    # The molecular coordinates have zero split frequency: ordinary free drift
-    # lies between their two full-potential force kicks.
+    # Between force kicks the molecular coordinates drift freely; only the explicit bath modes have a
+    # harmonic split flow.
     pxh=traj.p[1]+dt/2*fx
     pphi_half=traj.p[2]+dt/2*force_phi
     x1=x0+dt*pxh/m.mass[1]
@@ -430,11 +423,11 @@ function smooth_step!(traj, m::MolecularBath, dt, active, coeff)
     shift=x1*sx1+m.lambda_x*x1*x1+a1*sp1+m.lambda_phi*a1*a1
     k1=k-shift/2
     r1=hypot(k1, d)
-    # The endpoint electronic rotation divides by r1. Exact degeneracy has no
-    # defined adiabatic basis and cannot be propagated by this representation.
+    # At an exactly degenerate endpoint the gap vanishes and the adiabatic electronic rotation is
+    # undefined.
     r1>1e-14 || throw(DomainError(r1, "Exact degeneracy: adiabatic basis undefined"))
     pop1=(1-active*k1/r1)/2
-    # Endpoint force kicks and electronic half-rotation close the symmetric step.
+    # The second force kick and electronic half-rotation complete the symmetric propagation step.
     fx, force_phi=molecular_force(m, x1, sn1, a1, sx1, sp1, k1, d, r1, active)
     traj.p[1]=pxh+dt/2*fx
     traj.p[2]=pphi_half+dt/2*force_phi
@@ -450,15 +443,11 @@ function smooth_step!(traj, m::MolecularBath, dt, active, coeff)
 end
 
 
-# 3. Radiative BR: optical ground, Einstein rates and their generator action.
-# :parallel stores collective PSBR jump factors. :orthogonal uses independent
-# secular transition rates. Both use the same collinear Condon dipoles, not
-# different physical geometries, and retain every nonzero optical transition.
+# Under incoherent light, PSBR couples transitions from a common ground state and SBR uses them
+# independently. Both start from the same physical transition dipoles.
 
-# Rebuild the phonon factors with the retained ground state decoupled (row
-# and column zeroed in every coupling operator, all derived blocks
-# recomputed). This implements Pi_e*A*Pi_e for incoherent radiation and makes
-# the optical-ground projector stationary under the phonon generator.
+# Restrict phonon coupling to the excited manifold by applying P_e A P_e and rebuilding its products.
+# The optical-ground projector is then stationary under phonon dynamics alone.
 function excited_manifold_factors(factors::BRFactorCache, ground_index::Int)
     A_x = copy(factors.A_x)
     A_phi = copy(factors.A_phi)
@@ -468,7 +457,8 @@ function excited_manifold_factors(factors::BRFactorCache, ground_index::Int)
     end
     Aops = [A_x, A_phi]
     Bplus = [factors.Bplus_x, factors.Bplus_phi]
-    # Use the same bath normalisation as FC and retain the stored transition energies.
+    # Keep the FC phonon normalisation and the transition energies when restricting the operators to
+    # excited states.
     Pplus, Pminus, Lambda_plus, Lambda_minus, _ =
         PollardFriesner.build_factorized_br_ingredients(Aops, Bplus, factors.omega_matrix[:, 1])
     W = PollardFriesner.secular_rate_matrix_from_Bplus(Aops, Bplus)
@@ -517,7 +507,7 @@ end
 
 "Einstein spontaneous-emission rate in inverse hbar/eV time units."
 function spontaneous_emission_rate_ev(transition_energy_ev::Float64, transition_mu_debye::Float64)
-    # Downward emission requires a positive transition energy and dipole magnitude.
+    # An allowed downward optical transition needs positive energy and nonzero dipole magnitude.
     transition_energy_ev > 0.0 || return 0.0
     transition_mu_debye > 0.0 || return 0.0
     mu_si = transition_mu_debye * DEBYE_C_M
@@ -526,13 +516,14 @@ function spontaneous_emission_rate_ev(transition_energy_ev::Float64, transition_
     return HBAR_EV_S * rate_s
 end
 
-# Retained-basis transition amplitude <g|sigma_x|i>.
+# Project the diabatic transition dipole onto the optical ground and each retained eigenstate.
 function _transition_overlap(runtime, ground_index::Int, state_index::Int)
     return dot(view(runtime.psi0, :, ground_index), view(runtime.psi1, :, state_index)) +
            dot(view(runtime.psi1, :, ground_index), view(runtime.psi0, :, state_index))
 end
 
-# Collective PSBR jump factors, or scalar-rate-only storage for secular channels.
+# Parallel transition factors form a collective optical jump. SBR needs just the independent Einstein
+# rates.
 function _build_jump_factors(
     config::RadiativeBathConfig,
     gamma::Vector{Float64},
@@ -541,29 +532,27 @@ function _build_jump_factors(
     nbright = length(gamma)
 
     if config.dipole_geometry == :parallel
+        # Optical PSBR groups all bright transitions from g into one jump in the excited block.
+        # Its adjoint gives emission. The two optical directions remain separate.
         factors = zeros(Float64, nbright, 1)
-        # @inbounds: a runs over 1:nbright of the freshly allocated factors
-        # and the equal-length gamma/dipole vectors
+        # Each bright transition contributes one amplitude to the common jump, with magnitude fixed by
+        # its rate.
         @inbounds for a = 1:nbright
             mu_a = transition_mu_debye[a]
 
-            # The collective source is written in the positive-dipole
-            # gauge. Stored eigenvectors instead have deterministic numerical
-            # signs, so include sign(d_i) to represent the same operator in
-            # that unrephased DVR basis. Do not replace signed overlaps by abs.
+            # The positive-dipole gauge gives positive bright-state amplitudes. Restore the signed
+            # overlap in the stored DVR gauge so rephasing an eigenvector leaves the source invariant.
             factors[a, 1] = sign(mu_a) * sqrt(gamma[a])
         end
         return factors
     else
-        # Secular propagation consumes scalar rates, not dense jump factors.
+        # Independent secular transitions require only their scalar rates.
         return zeros(Float64, nbright, 0)
     end
 end
 
-# Optical rate table over the complete retained excited manifold. States with
-# exactly zero transition dipole contribute zero rate naturally and are
-# omitted only because their jump-factor entries would be identically zero.
-# No oscillator-strength threshold or bright-state selection is applied.
+# Include every retained transition with nonzero optical dipole. An exactly dark state contributes
+# zero; there is no three-peak or strength cutoff.
 function _radiative_transitions(runtime, config::RadiativeBathConfig)
     energies = runtime.eps
     ground_energy = energies[config.ground_index]
@@ -621,9 +610,8 @@ function build_radiative_bath(runtime, config::RadiativeBathConfig)
     )
 end
 
-# Retained-basis radiation settings. The geometry flag chooses collective
-# (:parallel, PSBR) or independent (:orthogonal, SBR) transition channels.
-# It does not change the physical Condon dipoles.
+# The geometry flag selects collective PSBR or independent SBR channels for the same molecular
+# dipoles.
 function radiative_br_bath(config::StudyConfig, basis::VibronicBasis; geometry = :parallel)
     runtime = quantum_runtime(config, basis)
     r = config.radiation
@@ -662,8 +650,8 @@ Add radiative pumping and emission rates to an SBR population matrix.
 function add_radiative_rates!(W::AbstractMatrix{Float64}, bath)
     bath.n_bright == 0 && return W
     g = bath.ground_index
-    # @inbounds: bright_indices holds valid retained-state indices by
-    # construction of build_radiative_bath, a runs over 1:n_bright
+    # Add upward and downward Einstein rates between the optical ground and each retained bright
+    # state.
     @inbounds for a = 1:bath.n_bright
         i = bath.bright_indices[a]
         pump_i = bath.pump[a]
@@ -676,7 +664,7 @@ function add_radiative_rates!(W::AbstractMatrix{Float64}, bath)
     return W
 end
 
-# L rho L^dagger source term for factorised bright-state absorption.
+# Inject the optical ground population into the excited block through L rho L†.
 function _add_source_from_factors!(
     drho::Matrix{ComplexF64},
     rho_gg::ComplexF64,
@@ -685,10 +673,8 @@ function _add_source_from_factors!(
 )
     nbright = length(bright_indices)
     nrank = size(factors, 2)
-    # Indices a, b run over 1:nbright, matching the factors rows and
-    # bright_indices, whose entries are valid retained-state indices of drho
-    # Threaded bodies retain bounds checks. An outer @inbounds does not cross
-    # the threading closure, so only the serial rank loop is annotated here.
+    # This is the partial-secular optical absorption term: keep a != b as well as a == b within the
+    # excited block. Each worker writes one bright-state column.
     @inbounds for r = 1:nrank
         Threads.@threads for b = 1:nbright
             vb = factors[b, r]
@@ -698,6 +684,7 @@ function _add_source_from_factors!(
                 va = factors[a, r]
                 va == 0.0 && continue
                 ia = bright_indices[a]
+                # For ia != ib this is the population-to-coherence optical source retained in PSBR.
                 drho[ia, ib] += va * vb * rho_gg
             end
         end
@@ -705,8 +692,8 @@ function _add_source_from_factors!(
     return nothing
 end
 
-# Ground-state population gain from factorised emission, including contributions
-# from excited-state coherences.
+# Emission carries the excited population and the retained interference terms back to the optical
+# ground.
 function _add_ground_source_from_factors!(
     drho::Matrix{ComplexF64},
     rho::Matrix{ComplexF64},
@@ -717,9 +704,8 @@ function _add_ground_source_from_factors!(
 )
     nbright = length(bright_indices)
     nrank = size(factors, 2)
-    # Indices a, b run over 1:nbright (factors rows, bright_indices, and
-    # workspace.tmp_bright all cover that range) and bright_indices entries are
-    # valid retained-state indices of rho
+    # Contract the excited density with the emission amplitudes, including off-diagonal bright-state
+    # coherences.
     @inbounds for r = 1:nrank
         Threads.@threads for a = 1:nbright
             ia = bright_indices[a]
@@ -739,7 +725,7 @@ function _add_ground_source_from_factors!(
     return nothing
 end
 
-# Bright-manifold anticommutator loss term for one factorised jump family.
+# Remove excited-manifold weight through the anticommutator for this set of optical jumps.
 function _subtract_bright_anticommutator!(
     drho::Matrix{ComplexF64},
     rho::Matrix{ComplexF64},
@@ -751,8 +737,7 @@ function _subtract_bright_anticommutator!(
     nrank = size(factors, 2)
     N = size(rho, 1)
 
-    # Indices i, j run over 1:N of the square rho/drho and workspace.tmp_all.
-    # Indices a, b run over 1:nbright, with valid retained-state bright_indices.
+    # Apply each bright factor from the left and right across the retained basis.
     @inbounds for r = 1:nrank
         Threads.@threads for j = 1:N
             acc = 0.0 + 0.0im
@@ -805,11 +790,11 @@ function apply_radiative_rhs!(
     g = bath.ground_index
     pump_loss = bath.pump_loss
     if pump_loss > 0.0
-        # absorption: |g> -> the collective bright manifold, including
-        # Fano source terms p_ij sqrt(r_i r_j) rho_gg
+        # Partial-secular absorption creates off-diagonal source elements p_ij sqrt(r_i r_j) rho_gg
+        # for transitions sharing the ground state.
         _add_source_from_factors!(drho, rho[g, g], bath.bright_indices, bath.pump_factors)
-        # @inbounds: g is the retained ground-state index and i, j run over
-        # the axes of the square rho/drho
+        # The absorption anticommutator depletes the ground state and supplies the matching loss on
+        # its coherences.
         @inbounds for j = 1:size(rho, 2)
             drho[g, j] -= 0.5 * pump_loss * rho[g, j]
         end
@@ -817,9 +802,8 @@ function apply_radiative_rhs!(
             drho[i, g] -= 0.5 * pump_loss * rho[i, g]
         end
 
-        # stimulated emission contributes the same r_i factors to the excited
-        # manifold loss terms and returns population/coherence to the ground
-        # state
+        # Stimulated emission uses the same thermal rate factors as absorption, with population
+        # returned to the ground state.
         _add_ground_source_from_factors!(
             drho,
             rho,
@@ -837,7 +821,7 @@ function apply_radiative_rhs!(
         )
     end
 
-    # spontaneous emission terms with sqrt(gamma_i gamma_j)
+    # Spontaneous emission uses vacuum Einstein amplitudes sqrt(gamma_i), including their cross terms.
     _add_ground_source_from_factors!(
         drho,
         rho,
@@ -857,11 +841,9 @@ function apply_radiative_rhs!(
 end
 
 
-# 4. Radiative MASH: the Gaussian-white-noise, first-order intensity response.
-# No field samples are propagated. Analytic noise averaging gives a local rate
-# and paired gain/loss weights. The driver samples a midpoint source-insertion
-# time and propagates both signed contributions on one subsequent trajectory.
-# The static operator-action check integrates the initial spin weights analytically.
+# MASH averages the classical Gaussian white-noise field analytically. To first order in intensity the
+# midpoint insertion supplies signed gain and loss on one subsequent path. Figure 5 integrates its
+# initial spin weights analytically.
 
 """Local excitation rate k_rad(R), in fs^-1.
 
@@ -872,7 +854,7 @@ function radiation_rate(m, q)
     k, d=molecular_terms(m, q)
     r=hypot(k, d)
     gap=2r
-    # The zero-gap Einstein rate vanishes. Take that limit without forming 0/0.
+    # At a zero gap the local Einstein rate tends to zero.
     r==0 && return 0.0
     angular=gap*ELEMENTARY_CHARGE_C/HBAR_J_S
     mu=m.dipole_debye*DEBYE_C_M
@@ -934,10 +916,8 @@ end
 
 """Einstein prefactor: rate*(P_plus-P_minus)=C*k^2*(k sigma_z+d sigma_x)."""
 function figure3_source_prefactor(r)
-    # For H_el=Vbar*I+k*sigma_z+d*sigma_x and r=sqrt(k^2+d^2), the local
-    # Einstein rate is proportional to (2r)^3*(k/r)^2. Multiplying by
-    # P_plus-P_minus=(k*sigma_z+d*sigma_x)/r cancels the denominators,
-    # leaving C*k^2*(k*sigma_z+d*sigma_x). All constants here give fs^-1.
+    # The local gap is 2r, with r²=k²+d². Combining the cubic Einstein rate, dipole factor and
+    # adiabatic projectors leaves C k²(k sigma_z+d sigma_x) in inverse femtoseconds.
     mu = r["dipole_debye"]*DEBYE_C_M
     8r["intensity_scale"] * r["photon_occupation"] * mu^2 * (ELEMENTARY_CHARGE_C/HBAR_J_S)^3 /
     (3pi*EPS0_SI*HBAR_J_S*SPEED_OF_LIGHT^3)*1e-15
@@ -945,13 +925,9 @@ end
 
 """Weyl midpoint monomials expressed as outer products of primitive kets."""
 function figure3_add_midpoint!(C, polynomial, lookup, left, right, scale)
-    # Implement the independent optical source kernel as a small coefficient matrix,
-    # avoiding a dense two-coordinate grid. For each x^p*exp(i*m*phi),
-    # xmid^p*exp(i*m*phimid)=sum_j binomial(p,j)/2^p *
-    #     x^j*x'^(p-j)*exp(i*m*phi/2)*exp(i*m*phi'/2).
-    # The right ket uses -m because its bra is conjugated in K*C*K'.
-    # k^3 and k^2*d need only p+abs(m)<=3. Use the cis-centred angular chart.
-    # The harmonic approximation neglects narrow periodic tails.
+    # Expand the midpoint powers and torsional Fourier factors into left and right kets. Conjugating
+    # the right ket reverses m. The k³ and k²d terms need only p+|m|<=3 in the cis-centred harmonic
+    # packet.
     for ((p, m), value) in polynomial, j = 0:p
         a, b = lookup[(left, j, m)], lookup[(right, p-j, -m)]
         C[a, b] += scale*value*binomial(p, j)/2.0^p
@@ -964,10 +940,8 @@ Exact initial/insertion spin averages give the local gain-minus-loss kernel.
 No trajectory propagation, spin sampling or stored MASH operator is used here.
 """
 function figure3_mannouch_source(data, configuration)
-    # The weights are those in MASH.initial_weights. Their analytic
-    # average removes the bath-dressed electronic rotation at this instant.
-    # Finite projection can leave a trace residual despite the local source's
-    # zero trace. Record it without rescaling the source to force agreement.
+    # Analytically average the same MASH preparation weights over the sphere. Report any trace
+    # residual after finite projection without renormalising the source.
     names = split(String(copy(data["ket_names"])), '\n')
     C = zeros(ComplexF64, length(names), length(names))
     lookup = Dict(
