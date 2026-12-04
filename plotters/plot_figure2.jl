@@ -103,7 +103,7 @@ function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font
     ax_pes = CairoMakie.Axis(
         fig[1, 2],
         xlabel = L"\phi\ (\mathrm{deg})",
-        ylabel = L"E_n - E_0\ (\mathrm{cm}^{-1})",
+        ylabel = L"E_n - E_g\ (\mathrm{cm}^{-1})",
         title = L"\mathrm{PES\ at\ }x=0",
         yticks = (y_tick_vals, y_tick_labs),
     )
