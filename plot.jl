@@ -1,5 +1,5 @@
-# Render saved figures with plot.jl [numbers] [--output RUN]. Only --recompute-metric evaluates Figure
-# 8 distances again from retained operators.
+# Render saved figures with plot.jl [numbers] [--output RUN].
+# Use --recompute-metric to recalculate Figure 8 distances from retained operators.
 using MashBR: Readout, PaperWorkflow
 using .Readout, LinearAlgebra, NPZ, TOML
 const BASE = @__DIR__
@@ -51,7 +51,7 @@ end
 function recompute_metric()
     BLAS.set_num_threads(Threads.nthreads())
     started = time()
-    original = Readout.saved_input(joinpath(RUN, "output/paper/derived"), "figure8_records", "figure5_records")
+    original = joinpath(RUN, "output/paper/derived/figure8_records")
     records = joinpath(RUN, "output/paper/derived/figure8_recomputed_metrics")
     raw = joinpath(RUN, "output/paper/raw")
     for kind in ("fc", "rad")
@@ -62,15 +62,12 @@ function recompute_metric()
         else
             nothing
         end
-        with_matrix_streams(
-            Readout.quantum_input(raw, kind, "psbr"),
-            joinpath(raw, kind*"_sbr.npz"),
-        ) do ps, ss
+        with_matrix_streams(Readout.quantum_files(raw, kind)...) do br, sbr
             # Both quantum operators must cover the same saved times for pairwise distances.
-            ps.times==ss.times || error("PSBR/SBR operator schedules do not match")
-            for (index, ((t, a), (st, b))) in enumerate(zip(ps, ss))
+            br.times == sbr.times || error("$kind quantum operator schedules do not match")
+            for (index, ((t, a), (st, b))) in enumerate(zip(br, sbr))
                 # Compare FC or illuminated operators at exactly the same physical time.
-                t==st || error("PSBR/SBR operator times do not match")
+                t==st || error("$kind quantum operator times do not match")
                 kind == "rad" && t == 0 && continue
                 ti = Int(t)
                 stem = "frame_"*lpad(index-1, 3, '0')*".json"
@@ -91,9 +88,9 @@ function recompute_metric()
         end
     end
     metric_seconds = time() - started
-    payload = prepare_figure5_plot(
+    payload = prepare_figure8_plot(
         records,
-        Readout.saved_input(joinpath(RUN, "audit"), "figure8_config.json", "figure5_config.json"),
+        joinpath(RUN, "audit/figure8_config.json"),
         joinpath(RUN, "output/paper/figures"),
     )
     write_json(
@@ -119,20 +116,20 @@ function plot_figures(figures = 2:8)
         "MASH_BR_RUN_ROOT" => RUN,
     )
     mkpath(environment["MPLCONFIGDIR"])
-    metric = Readout.saved_input(output, "figure8_operator_discrepancy_data.npz", "Figure5_operator_discrepancy_data.npz")
+    metric = joinpath(output, "figure8_operator_discrepancy_data.npz")
     commands = Dict(
-        4 => `$python plotters/wigner.py fc`,
-        7 => `$python plotters/wigner.py rad`,
         2 => `$julia --project=$(joinpath(BASE,"plotters")) plotters/plot_figure2.jl`,
         3 => `$python plotters/plot_figure3.py`,
+        4 => `$python plotters/wigner.py fc`,
         5 => `$python plotters/plot_figure5.py`,
         6 => `$python plotters/plot_figure6.py`,
+        7 => `$python plotters/wigner.py rad`,
         8 => `$python plotters/plot_figure8.py --payload $metric --output-dir $output`,
     )
     for figure in figures
         if figure in (4,7)
             kind = figure == 4 ? "fc" : "rad"
-            # Kernel-only archives predate the Julia plot payload. Rebuild it without propagation.
+            # Rebuild a missing Wigner payload from saved kernels.
             if !isfile(joinpath(output,kind*"_wigner.npz"))
                 Readout.prepare_wigner_plot(joinpath(RUN,"output"),kind,output)
             end

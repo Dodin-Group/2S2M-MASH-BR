@@ -1,5 +1,5 @@
 """
-Convert raw ensemble moments to gain-branch yields and sampling uncertainties.
+Compute the quantum yield and its sampling uncertainty from FC moments or radiative gain alone.
 `s` has layout (observable,frame,gain/loss,sum/square-sum). `n` is Ntotal.
 Returns moments, trans-S1/(cis-S0+trans-S1), its covariance-aware standard error,
 and denominator diagnostics. An unresolved error does not hide the yield itself.
@@ -28,20 +28,21 @@ function yield_statistics(s, n)
 end
 
 const FIGURE8_STEM = "figure8_operator_discrepancy"
-const COMPARISON_PAIRS = ("MASH_PSBR", "MASH_SBR", "PSBR_SBR")
 
 """
 Assemble the requested FC/radiation comparison records into NPZ and TSV plot data.
 No dynamics, reconstruction or metric reevaluation occurs here. Returns the NPZ path.
 """
-function prepare_figure5_plot(records_root, config_path, output_dir; stem = FIGURE8_STEM)
+function prepare_figure8_plot(records_root, config_path, output_dir; stem = FIGURE8_STEM)
     config = read_json(config_path)
     payload = Dict{String,Any}()
     maximum_distance = 0.0
     mkpath(output_dir)
     tsv = IOBuffer()
-    println(tsv, "case\ttime_fs\tMASH_B_N_radial_scale\t", join(COMPARISON_PAIRS, '\t'))
+    println(tsv, "case\ttime_fs\tMASH_B_N_radial_scale\tmethod\tMASH_method\tMASH_SBR\tmethod_SBR")
     for kind in ("fc", "rad")
+        method = uppercase(first(quantum_methods(kind)))
+        pairs = ("MASH_$method", "MASH_SBR", "$(method)_SBR")
         frames = Int.(config[kind]["frames"])
         records = [
             read_json(joinpath(records_root, kind, "frame_"*lpad(f, 3, '0')*".json")) for
@@ -51,10 +52,9 @@ function prepare_figure5_plot(records_root, config_path, output_dir; stem = FIGU
         times = Float64[r["time_fs"] for r in records]
         curves = Dict(
             pair=>Float64[r["superfidelity_distances"][pair] for r in records] for
-            pair in COMPARISON_PAIRS
+            pair in pairs
         )
         for (pair, values) in curves
-
             maximum_distance = max(maximum_distance, maximum(values))
             payload[kind*"_"*pair] = values
         end
@@ -66,7 +66,7 @@ function prepare_figure5_plot(records_root, config_path, output_dir; stem = FIGU
         for i in eachindex(records)
             println(
                 tsv,
-                join((kind, times[i], scale[i], (curves[p][i] for p in COMPARISON_PAIRS)...), '\t'),
+                join((kind, times[i], scale[i], method, (curves[p][i] for p in pairs)...), '\t'),
             )
         end
     end

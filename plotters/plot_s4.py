@@ -3,7 +3,7 @@
 from pathlib import Path
 import argparse
 
-from dynamics import METHODS, plot_density_axis, setup_style
+from dynamics import plot_density_axis, setup_style
 from display import (
     PositivePowerNorm,
     SignedPowerNorm,
@@ -111,7 +111,7 @@ def render(fc, radiation, destination: Path):
     )
     for title, runs, limits, signed, row_bottom in rows:
         limits = coordinate_limits(runs, limits, signed)
-        for index, method in enumerate(METHODS):
+        for index, method in enumerate(runs):
             panel_left = left + index * (pair_width + method_gap)
             s1 = figure.add_axes(
                 [panel_left, row_bottom + half_height, pair_width, half_height]
@@ -135,7 +135,7 @@ def render(fc, radiation, destination: Path):
             s0.spines["top"].set_linewidth(0.80)
             s1.tick_params(bottom=False)
             if not signed:
-                s1.set_title("(PS)BR" if method == "PSBR" else method, fontsize=23.0, pad=11.0)
+                s1.set_title("(PS)BR" if method == "BR" else method, fontsize=23.0, pad=11.0)
         center = row_bottom + 0.5 * pair_height
         figure.text(
             left - 0.041,
@@ -197,10 +197,10 @@ def main():
         default=Path(__file__).resolve().parents[1] / "output/paper/figures",
     )
     args = parser.parse_args()
-    fc = {method: load_final(path, "rho_2d") for method, path in zip(METHODS, args.fc)}
+    fc = {method: load_final(path, "rho_2d") for method, path in zip(("MASH", "BR", "SBR"), args.fc)}
     radiation = {
         method: load_final(path, "rho_2d_radiative_response")
-        for method, path in zip(METHODS, args.rad)
+        for method, path in zip(("MASH", "PSBR", "SBR"), args.rad)
     }
     print(render(fc, radiation, args.output_dir))
 

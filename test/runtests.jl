@@ -145,7 +145,7 @@ end
 end
 
 @testset "Independent Figure 5" begin
-    result = Readout.compute_figure3_operators(joinpath(ROOT, "readout/data/figure5_reference.npz"))
+    result = Readout.compute_figure5_operators(joinpath(ROOT, "readout/data/figure5_reference.npz"))
     @test size(result["matrices"]) == (5, 856, 856)
     @test all(isfinite, result["matrices"])
     @test all(isfinite, result["coordinate_panels_signed"])
@@ -194,7 +194,11 @@ end
         expected, _ =
             Readout.evaluate_superfidelity_metric((a[excited, excited] for a in operators)...)
         actual, audit = Readout.evaluate_superfidelity_metric(operators...; ground_index)
-        @test actual == expected
+        @test Set(keys(audit["operators"])) == Set(("MASH", "PSBR", "SBR"))
+        @test Set(keys(expected)) == Set(("MASH_BR", "MASH_SBR", "BR_SBR"))
+        @test actual["MASH_PSBR"] == expected["MASH_BR"]
+        @test actual["PSBR_SBR"] == expected["BR_SBR"]
+        @test actual["MASH_SBR"] == expected["MASH_SBR"]
         @test audit["optical_ground_index_1based"] == ground_index
     end
     @test operators == untouched
@@ -223,6 +227,113 @@ if get(ENV, "MASH_BR_SMOKE", "0") == "1"
                 @test filesize(joinpath(out, "output/paper/figures", file)) > 1000
             end
             @test isfile(joinpath(out, "audit/environment.json"))
+        end
+    end
+end
+
+@testset "Continuous harmonic FC draws and shared operator control" begin
+    cfg = Settings.load_settings()
+    m = Bath.MolecularBath(cfg)
+    g = Launch.ground_widths(m)
+    a = zeros(8,1,64)
+    Collector.one_block(cfg,:fc,1.,0,[0],64,1,20260913,a)
+    # Reproduce each FC trajectory’s continuous Gaussian draws from its seed.
+    for id in axes(a,3)
+        rng = Xoshiro(20260913+id)
+        q,p = randn(rng)*sqrt(0.5),randn(rng)*sqrt(0.5)
+        phi,pphi = randn(rng)*g.qphi,randn(rng)*g.pphi
+        @test a[1:4,1,id] ≈ [q,phi,p,pphi]
+    end
+    grid=Readout.GridWigner([-1.,0.,1.],collect(-pi/2:pi/3:7pi/6);batch_q=2)
+    V=zeros(36,1)
+    V[[1,4],1].=inv(sqrt(2))
+    reader=Readout.BinnedReadout(grid,V)
+    @test eltype(reader.kernel)==ComplexF64
+    @test eltype(reader.projected)==Float64
+    weights=[1.,0.,1.,0.]
+    frames(key)=Readout.CollectedFrame([Readout.CompactRecord(key,i-1,weights[i],0,0) for i in 1:4],weights)
+    start=frames(0)
+    raw=Readout.reconstruct!(reader,start)
+    @test !iszero(norm(raw))
+    controls=map((2,0)) do firstid
+        (; Y=raw,P=2raw,pilot=Readout.launch_contrast(start,firstid,2),firstid)
+    end
+    @test Readout.reconstruct_controlled!(reader,start,controls) ≈ 2raw
+    @test Readout.reconstruct_controlled!(reader,frames(1),controls) ≈ Readout.reconstruct!(reader,frames(1))
+end
+
+@testset "Launch control leaves MASH trajectories and gain/loss untouched" begin
+    cfg=Settings.load_settings()
+    for kind in (:fc,:rad)
+        n=64
+        X=zeros(kind==:fc ? 8 : 12,7,n)
+        Z=similar(X)
+        init=zeros(8,n)
+        m1=Collector.one_block(cfg,kind,1.,6,collect(0:6),n,1,20260913,X)
+        m2=Collector.one_block(cfg,kind,1.,6,collect(0:6),n,1,20260913,Z;initial=init)
+        @test isequal(m1,m2) && isequal(X,Z)
+        dark=zeros(8,1,n)
+        Collector.one_block(cfg,:fc,1.,0,[0],n,1,20260913,dark;launch_kind=kind)
+        @test init==dark[:,1,:]
+    end
+end
+
+@testset "Mannouch–Kelly adiabatic preparation" begin
+    cfg=Settings.load_settings()
+    for dp in (1.0,0.6)
+        cfg["radiation"]["mash_delta_p"]=dp
+        m=Bath.MolecularBath(cfg)
+        for q in ((0.,0.),(-1.,0.1),(1.,1.7))
+            k,d=TwoStateTwoMode.molecular_terms(m,q)
+            b=Launch.radiative_bloch(m,q)
+            @test collect(Bath.MASH.diab_to_ad(b,k,d)) ≈ [sqrt(1-dp^2),0.,-dp]
+        end
+    end
+    cfg["radiation"]["mash_delta_p"]=1.1
+    @test_throws ErrorException Bath.MolecularBath(cfg)
+end
+
+@testset "Weak CI amplitude and full propagated signal" begin
+    sheets = [[1.0 1.0], zeros(1,2)]
+    c = normalize(ComplexF64[1, -1+1e-11])
+    launch = (; c, rho=c*c')
+    expected = abs2(sum(c))/real(tr(launch.rho))
+    @test expected > 0
+    @test real(Readout.ci_kernel(sheets,launch.rho; launch)[1]) ≈ expected rtol=1e-14
+    # A second component must survive the same evaluation even when the initial tail is tiny.
+    mixed = 0.6launch.rho + 0.2I
+    @test real(Readout.ci_kernel(sheets,mixed; launch)[1]) ≈ 0.4
+    signed = ComplexF64[0.6 im; -im 0.4]
+    @test Readout.ci_kernel(sheets,signed)[1] ≈ 1.0
+end
+
+@testset "Shared launch control from physical FC and radiation draws" begin
+    # Small, even phi grid without reflection-fixed nodes.
+    cfg=Settings.load_settings()
+    grid=cfg["grid"]
+    grid["nx"],grid["nphi"],grid["x_lo"],grid["x_hi"]=3,6,-1.,1.
+    x=[-1.,0.,1.]
+    phi=collect(-pi/2:pi/3:7pi/6)
+    V=zeros(36,2)
+    V[[7,10],1].=inv(sqrt(2))
+    V[[25,28],2].=inv(sqrt(2))
+    b=Dict("x"=>x,"phi"=>phi,"vecs"=>V)
+    rd=Readout.BinnedReadout(Readout.GridWigner(x,phi;batch_q=2),V)
+    for (kind,dp) in ((:fc,1.),(:rad,1.),(:rad,0.6))
+        cfg["radiation"]["mash_delta_p"]=dp
+        z=zeros(8,128)
+        a=zeros(8,2,128)
+        Collector.one_block(cfg,:fc,1.,1,[0,1],128,1,20260913,a;launch_kind=kind,initial=z)
+        ctrl=Readout.launch_control(rd,z,b,cfg,kind)
+        for i in 1:2
+            r=Readout.compact_records(a,1,i,cfg)
+            f=Readout.CollectedFrame(collect(reinterpret(Readout.CompactRecord,r)),a[5,1,:]+a[6,1,:])
+            got=Readout.reconstruct_controlled!(rd,f,ctrl)
+            @test ishermitian(got) && all(isfinite,got)
+            if i==1
+                @test all(c->Readout.launch_slope(f,c)≈1.,ctrl)
+                @test got ≈ (ctrl[1].P+ctrl[2].P)/2 atol=1e-13
+            end
         end
     end
 end

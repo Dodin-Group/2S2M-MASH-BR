@@ -3,45 +3,37 @@ module Readout
 using FFTW, LinearAlgebra, Mmap, NPZ, JSON3, TOML
 
 using ..TwoStateTwoMode, ..Bath
-using ..Bath: figure3_mannouch_source
+using ..Launch: radiative_bloch
+using ..Bath: figure5_mannouch_source
 
-# Prefer current names when reading results from a saved run.
-function saved_input(dir, name, previous)
-    path = joinpath(dir, name)
-    older = joinpath(dir, previous)
-    return !ispath(path) && ispath(older) ? older : path
-end
-
-function quantum_input(raw, kind, method)
-    if kind == "fc" && method in ("br", "psbr")
-        return saved_input(raw, "fc_br.npz", "fc_psbr.npz")
-    end
-    return joinpath(raw, "$(kind)_$(method).npz")
-end
+# BR and PSBR retain the full phonon tensor. Only PSBR adds the partial-secular radiation term.
+quantum_methods(kind) = kind == "fc" ? ("br", "sbr") : ("psbr", "sbr")
+quantum_files(raw, kind) = map(m -> joinpath(raw, "$(kind)_$(m).npz"), quantum_methods(kind))
 
 include("frame_io.jl")
 include("binned_wigner.jl")
+include("launch_control.jl")
 include("wigner_slice.jl")
 include("superfidelity_metric.jl")
 include("PlotData.jl")
 include("OperatorAction.jl")
 
 export CompactRecord,
-    CollectedFrame,
+    CollectedFrame, compact_records,
     with_frame,
     MatrixStream,
     with_matrix_streams,
     GridWigner,
     BinnedReadout,
-    reconstruct!,
+    reconstruct!, reconstruct_controlled!,
     ci_vectors, ci_kernel,
     evaluate_superfidelity_metric,
     write_json,
     read_json,
     yield_statistics,
+    prepare_figure8_plot,
     prepare_figure5_plot,
-    prepare_figure3_plot,
-    compute_figure3_operators
+    compute_figure5_operators
 
 read_json(path) = JSON3.read(read(path, String), Dict{String,Any})
 function write_json(path, value)

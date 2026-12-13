@@ -13,11 +13,20 @@ function ci_vectors(x, phi, vectors, model)
     return [Matrix(sheets[:, a, :]) for a in 1:2]
 end
 
-function ci_kernel(sheets, rho)
-    # Summing the two diabatic diagonals at equal phi integrates out the torsional momentum.
+function ci_kernel(sheets, rho; launch=nothing)
+    # Equal torsional angles integrate out the torsional momentum. Sum the two diabatic diagonals to trace out the electrons.
     trace_rho = real(tr(rho))
     isfinite(trace_rho) && trace_rho > 0 || error("Cannot normalise the full Wigner state: trace = $trace_rho")
-    kernel = sum(v * rho * v' for v in sheets)
+    # Evaluate the pure quantum launch from amplitudes before adding the propagated change.
+    # For MASH, contract the full sampled operator at every time.
+    delta = isnothing(launch) ? rho : rho - launch.rho
+    kernel = sum((v * delta) * v' for v in sheets)
+    if !isnothing(launch)
+        for v in sheets
+            u = v * launch.c
+            kernel .+= u * u'
+        end
+    end
     (kernel + kernel') / (2trace_rho)
 end
 
@@ -60,15 +69,15 @@ end
 """Prepare the final (x,pₓ,time,method) arrays for Figures 4 and 7 from saved paper kernels."""
 function prepare_wigner_plot(root, kind, out)
     kind in ("fc","rad") || error("Unknown preparation: $kind")
-    paths = [joinpath(root,"mash",kind,"wigner.npz"),
-             [quantum_input(joinpath(root,"paper/raw"),kind,m) for m in ("psbr","sbr")]...]
+    paths = [joinpath(root, "mash", kind, "wigner.npz"),
+             quantum_files(joinpath(root, "paper/raw"), kind)...]
     snapshots = [npzread(path, ["x_grid","wigner_times_fs","wigner_kernel"]) for path in paths]
     nodes, times = vec(snapshots[1]["x_grid"]), vec(snapshots[1]["wigner_times_fs"])
     nt, n = length(times), length(nodes)
     nt == 4 && all(>(0),diff(times)) || error("Expected four increasing Wigner snapshot times")
     for d in snapshots
         vec(d["x_grid"]) == nodes && vec(d["wigner_times_fs"]) == times ||
-            error("The MASH and BR Wigner grids or times disagree")
+            error("The Wigner grids or times disagree across methods")
         size(d["wigner_kernel"]) == (n,n,nt) || error("Invalid Wigner kernel dimensions")
     end
     # All three methods use the same spatial grid and the full sinc momentum band.

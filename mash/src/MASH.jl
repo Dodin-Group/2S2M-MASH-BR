@@ -104,8 +104,8 @@ The factor 2 converts the published dOmega/(2pi) measure to the probability
 measure dOmega/(4pi). These signed weights stay fixed between source insertions.
 """
 @inline function initial_weights(s, a; trace = 1.0)
-    # The full-sphere average of these population and coherence weights recovers the prepared
-    # electronic operator (Mannouch and Richardson, JCP 158, 104101, doi:10.1063/5.0139734).
+    # Averaging the weighted electronic kernel over the sphere recovers the launch operator.
+    # Mannouch and Richardson, Eq. (32), doi:10.1063/5.0139734.
     coherence = a[1]*s[1]+a[2]*s[2]
     population = trace+a[3]*hemisphere(s[3])
     return 2*(abs(s[3])*population+coherence), 2population+3coherence

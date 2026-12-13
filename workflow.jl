@@ -47,7 +47,10 @@ end
 
 function paper_settings()
     file = joinpath(BASE, "readout/data/figure5_reference.npz")
-    TOML.parse(String(vec(npzread(file, ["model_toml"])["model_toml"])))
+    settings=TOML.parse(String(vec(npzread(file, ["model_toml"])["model_toml"])))
+    # Figure 5 uses the lower adiabatic preparation.
+    get!(settings["radiation"], "mash_delta_p", 1.0)
+    settings
 end
 
 function is_paper_settings(settings)
@@ -198,7 +201,7 @@ function case_settings(p, kind)
     numerical
 end
 
-"""Propagate SBR and the full phonon BR treatment (radiative PSBR under light), archiving operators only for Figure 8."""
+"""Propagate BR and SBR for FC, or PSBR and SBR under irradiation. Archive operators only for Figure 8."""
 function need_quantum!(p, kind)
     stage!(
         p,
@@ -215,7 +218,7 @@ function need_quantum!(p, kind)
     )
 end
 
-"""Collect threaded MASH densities/yields and, for Figure 8, compact phase-space records."""
+"""Collect MASH densities and yields, plus phase-space records for Figures 4, 7 or 8."""
 function need_mash!(p, kind)
     s=p.settings
     wigner=wigner_requested(p, kind)
@@ -244,7 +247,7 @@ function need_mash!(p, kind)
     )
 end
 
-"""Reconstruct MASH operators and compare with BR, consuming this branch's temporary records."""
+"""Compare the MASH operator with both quantum operators and remove the temporary records."""
 function need_operators!(p, kind)
     stage!(
         p,
@@ -303,6 +306,7 @@ function reusable(p, s)
             kind=="rad" && (times=times[2:end])
             all(t->isfile(data(p, "temporary/$kind/frame_$(Int(t)).bin")), times) || return false
             isfile(data(p, "temporary/$kind/trace_weights.bin")) || return false
+            isfile(data(p,"temporary/$kind/launch.bin")) || return false
         end
     end
     true
@@ -330,7 +334,8 @@ function storage_estimate(p)
             peak=max(peak, persistent+bytes)
         elseif endswith(s.name, "_mash") && p.operators
             f=length(case_times(p, first(split(s.name, '_'))))
-            peak=max(peak, persistent+32.0nt*f+8nt+16.0n^2*f)
+            launch=64nt
+            peak=max(peak, persistent+32.0nt*f+8nt+16.0n^2*f+launch)
         elseif endswith(s.name, "_readout")
             persistent+=16.0n^2*length(case_times(p, first(split(s.name, '_'))))
         end
@@ -341,7 +346,8 @@ function storage_estimate(p)
         s = only(filter(s -> s.name == kind*"_mash", p.stages))
         reusable(p, s) && continue
         copies = kind == "rad" ? 2 : 1
-        peak += 32.0nt * copies * length(p.settings["figures"][kind*"_snapshots_fs"])
+        times = p.settings["figures"][kind*"_snapshots_fs"]
+        peak += nt * copies * (32.0length(times)+8)
     end
     max(peak, persistent)+2.0^30
 end
@@ -456,8 +462,7 @@ Both Figure 8 preparations: --figure 8 --end-fs 1000
 --help                       Show this text
 
 Custom settings use an isolated runs/custom_<id>/ folder by default. Paper
-defaults use the package folder. Reuse requires completed matching stage receipts;
-older outputs without receipts are never silently adopted.
+defaults use the package folder. Only completed stages with matching receipts are reused.
 """
 
 function parse_options(args; default_figures = collect(2:8))
@@ -560,7 +565,7 @@ function parse_options(args; default_figures = collect(2:8))
     n>=4000 && n%2000==0 || error("Trajectory count must be a multiple of 2000, at least 4000")
     # Propagation requires at least one Julia worker thread.
     s["run"]["threads"]>=1 || error("Thread count must be positive")
-    # The published reconstruction and coordinate readout are defined on the 28 by 210 DVR.
+    # The paper uses a 28 by 210 DVR for the reconstruction and coordinate readout.
     (s["grid"]["nx"], s["grid"]["nphi"])==(28, 210) ||
         error("The paper readout requires the 28 x 210 grid")
     if 5 in figures

@@ -53,25 +53,26 @@ The raw input operators are not changed. For radiation, ground_index selects the
 optical-ground row and column to exclude before normalising comparison copies.
 All inner products use the complete remaining block.
 """
-function evaluate_superfidelity_metric(mash, psbr, sbr; ground_index = nothing)
+function evaluate_superfidelity_metric(mash, br, sbr; ground_index = nothing)
     if ground_index !== nothing
         n = size(mash, 1)
         # Remove only the configured optical-ground row and column when comparing excited blocks.
-        all(a -> size(a) == (n, n), (mash, psbr, sbr)) ||
+        all(a -> size(a) == (n, n), (mash, br, sbr)) ||
             error("Comparison operators must share a square retained basis")
         ground_index isa Integer && 1 <= ground_index <= n && n > 1 ||
             error("Optical-ground index must select one state in the retained basis")
         excited = [i for i = 1:n if i != ground_index]
-        mash, psbr, sbr = (a[excited, excited] for a in (mash, psbr, sbr))
+        mash, br, sbr = (a[excited, excited] for a in (mash, br, sbr))
     end
+    method = ground_index === nothing ? "BR" : "PSBR"
     corrected = Dict{String,Matrix{ComplexF64}}()
     operators = Dict{String,Any}()
-    for (name, a) in zip(("MASH", "PSBR", "SBR"), (mash, psbr, sbr))
+    for (name, a) in zip(("MASH", method, "SBR"), (mash, br, sbr))
         corrected[name], operators[name] = radial_bn(hermitize_and_normalize(a))
     end
     distances, pairs = Dict{String,Float64}(), Dict{String,Any}()
-    for (key, a, b) in
-        (("MASH_PSBR", "MASH", "PSBR"), ("MASH_SBR", "MASH", "SBR"), ("PSBR_SBR", "PSBR", "SBR"))
+    for (a, b) in (("MASH", method), ("MASH", "SBR"), (method, "SBR"))
+        key = a * "_" * b
         overlap = hs_inner(corrected[a], corrected[b])
         # Roundoff at the Hilbert--Schmidt boundary can leave a tiny negative purity complement before
         # the square root.

@@ -116,8 +116,7 @@ The vacuum retains its continuum normalisation. FC is normalised on the grid.
 These packets are independent of the coupled DVR ground eigenvector.
 """
 function operator_reference_packets(model, x_points, phi_points, area)
-    # Derive the reference packet independently of the trajectory launch so Figure 5 can test its
-    # preparation.
+    # Figure 5 constructs the two harmonic packets directly on the DVR grid.
     massx, massphi = 1/model["inverse_mass_x"], 1/model["inverse_mass_phi"]
     wx = sqrt((model["omega_x"]-2model["lambda"]^2/(model["E1"]-model["E0"]))/massx)
     wp = sqrt(model["W0"]/(2massphi))
@@ -532,8 +531,8 @@ end
 
 const EV_TO_WAVENUMBER_MANUSCRIPT = 8065.544005
 
-# Reduce each eigenstate to a torsional marginal and local S1 fraction. Save the three selected
-# densities and both potential cuts in inverse centimetres.
+# Save torsional marginals, local S1 fractions and three coordinate densities for Figure 2.
+# Express the potential cuts and energy levels in inverse centimetres.
 function eigenstructure_plot_payload(config::StudyConfig, basis::VibronicBasis)
 
     representatives = representative_ucl_states(config, basis)

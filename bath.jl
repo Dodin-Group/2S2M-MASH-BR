@@ -1,9 +1,8 @@
 """Bath constructions for the two preparations, in manuscript order.
 
-Sections 1 and 2 couple the same bare molecule to continuum or discretised
-phonons. Sections 3 and 4 add incoherent light in the retained vibronic basis
-or through the local white-noise response. The generic engines take the
-arrays/model methods assembled here and contain no retinal parameters.
+The quantum calculations use continuum phonons and MASH uses discrete phonons.
+Under irradiation, PSBR and SBR couple vibronic transitions to light. MASH
+uses a local response to a classical Gaussian white-noise field.
 """
 module Bath
 using LinearAlgebra, Random
@@ -18,10 +17,7 @@ import .MASH: evaluate!, refresh!, hemisphere, diab_to_ad, ad_to_diab
 import .EventIntegrator: smooth_step!, electronic_half
 
 # Full phonon BR uses the real, one-sided bath correlation for each independent bath. The imaginary
-# principal-value shift is omitted. Bplus includes a factor of pi removed once in the Redfield
-# factors.
-
-
+# part gives the Lamb shift, which is omitted. The Redfield factors divide Bplus by pi once.
 
 struct ContinuumOhmicBathSpec
     eta::Float64
@@ -257,7 +253,7 @@ Coordinate order is (x,phi,x-bath...,phi-bath...). cx/cphi have zeros outside
 their own channels. lambda_x/lambda_phi are counterterm coefficients, not
 the molecular interstate coupling. Bath frequencies and energies use eV.
 Bare model parameters are cached as scalars for the fused force loop. Optical
-parameters are consumed only by the white-noise construction in section 4.
+parameters set the radiative preparation and local source.
 """
 struct MolecularBath <: AbstractTwoStateModel
     mass::Vector{Float64}
@@ -277,6 +273,7 @@ struct MolecularBath <: AbstractTwoStateModel
     dipole_debye::Float64
     photon_occupation::Float64
     intensity_scale::Float64
+    mash_delta_p::Float64
 end
 
 """Build frequencies, couplings and counterterms from the model TOML sections.
@@ -290,6 +287,8 @@ function MolecularBath(config)
     c=config["model"]
     b=config["phonon"]
     r=config["radiation"]
+    delta_p = get(r,"mash_delta_p",1.0)
+    -1 <= delta_p <= 1 || error("mash_delta_p must be in [-1,1]")
     n=b["modes_per_channel"]
     mass=vcat(1/c["inverse_mass_x"], 1/c["inverse_mass_phi"], ones(2n))
     omega=zeros(2+2n)
@@ -326,6 +325,7 @@ function MolecularBath(config)
         r["dipole_debye"],
         r["photon_occupation"],
         r["intensity_scale"],
+        delta_p,
     )
 end
 
@@ -532,8 +532,8 @@ function _build_jump_factors(
     nbright = length(gamma)
 
     if config.dipole_geometry == :parallel
-        # Optical PSBR groups all bright transitions from g into one jump in the excited block.
-        # Its adjoint gives emission. The two optical directions remain separate.
+        # PSBR uses one collective jump per optical channel. Absorption and stimulated
+        # emission have adjoint jumps. Spontaneous emission uses the vacuum rates.
         factors = zeros(Float64, nbright, 1)
         # Each bright transition contributes one amplitude to the common jump, with magnitude fixed by
         # its rate.
@@ -551,8 +551,7 @@ function _build_jump_factors(
     end
 end
 
-# Include every retained transition with nonzero optical dipole. An exactly dark state contributes
-# zero; there is no three-peak or strength cutoff.
+# Include all upward transitions with nonzero optical rates, without a strength cutoff.
 function _radiative_transitions(runtime, config::RadiativeBathConfig)
     energies = runtime.eps
     ground_energy = energies[config.ground_index]
@@ -776,8 +775,8 @@ end
 
 """
 Add this optical bath's Lindblad terms (absorption, stimulated and spontaneous
-emission) to the density derivative. The radiation driver calls this after the
-generic BR right-hand side. BR propagation itself requires no optical bath.
+emission) to the density derivative. PSBR adds these collective optical terms
+to the full nonsecular phonon generator on the excited manifold.
 """
 function apply_radiative_rhs!(
     drho::Matrix{ComplexF64},
@@ -892,7 +891,7 @@ function source_weights(traj, m, w_pop, w_coh, newspin)
     (gain_w_pop, gain_w_coh, loss_w_pop, loss_w_coh)
 end
 
-function figure3_polynomial_product(a, b)
+function figure5_polynomial_product(a, b)
     result = Dict{Tuple{Int,Int},Float64}()
     for ((p, m), x) in a, ((q, n), y) in b
         key = (p+q, m+n)
@@ -901,8 +900,8 @@ function figure3_polynomial_product(a, b)
     result
 end
 
-"""Coefficients of k(R)^3 and k(R)^2 d(R), where H_el=k sigma_z+d sigma_x."""
-function figure3_source_polynomials(model)
+"""Coefficients of k(R)^3 and k(R)^2 d(R), where the traceless electronic Hamiltonian is k sigma_z+d sigma_x."""
+function figure5_source_polynomials(model)
     w = (model["W0"]+model["W1"])/4
     k = Dict(
         (0, 0)=>(model["E0"]-model["E1"])/2+w,
@@ -910,12 +909,12 @@ function figure3_source_polynomials(model)
         (0, -1)=>-w/2,
         (1, 0)=>-model["kappa"]/2,
     )
-    k2 = figure3_polynomial_product(k, k)
-    figure3_polynomial_product(k2, k), figure3_polynomial_product(k2, Dict((1, 0)=>model["lambda"]))
+    k2 = figure5_polynomial_product(k, k)
+    figure5_polynomial_product(k2, k), figure5_polynomial_product(k2, Dict((1, 0)=>model["lambda"]))
 end
 
 """Einstein prefactor: rate*(P_plus-P_minus)=C*k^2*(k sigma_z+d sigma_x)."""
-function figure3_source_prefactor(r)
+function figure5_source_prefactor(r)
     # The local gap is 2r, with r²=k²+d². Combining the cubic Einstein rate, dipole factor and
     # adiabatic projectors leaves C k²(k sigma_z+d sigma_x) in inverse femtoseconds.
     mu = r["dipole_debye"]*DEBYE_C_M
@@ -924,7 +923,7 @@ function figure3_source_prefactor(r)
 end
 
 """Weyl midpoint monomials expressed as outer products of primitive kets."""
-function figure3_add_midpoint!(C, polynomial, lookup, left, right, scale)
+function figure5_add_midpoint!(C, polynomial, lookup, left, right, scale)
     # Expand the midpoint powers and torsional Fourier factors into left and right kets. Conjugating
     # the right ket reverses m. The k³ and k²d terms need only p+|m|<=3 in the cis-centred harmonic
     # packet.
@@ -939,7 +938,7 @@ end
 Exact initial/insertion spin averages give the local gain-minus-loss kernel.
 No trajectory propagation, spin sampling or stored MASH operator is used here.
 """
-function figure3_mannouch_source(data, configuration)
+function figure5_mannouch_source(data, configuration)
     # Analytically average the same MASH preparation weights over the sphere. Report any trace
     # residual after finite projection without renormalising the source.
     names = split(String(copy(data["ket_names"])), '\n')
@@ -948,12 +947,12 @@ function figure3_mannouch_source(data, configuration)
         (s, p, m)=>i for (i, name) in enumerate(names) for s = 0:1 for
         (p, m) in zip(data["mash_powers"], data["mash_harmonics"]) if name == "mash_$(s)_$(p)_$(m)"
     )
-    diagonal, offdiagonal = figure3_source_polynomials(configuration["model"])
-    scale = figure3_source_prefactor(configuration["radiation"])
-    figure3_add_midpoint!(C, diagonal, lookup, 0, 0, scale)
-    figure3_add_midpoint!(C, diagonal, lookup, 1, 1, -scale)
-    figure3_add_midpoint!(C, offdiagonal, lookup, 0, 1, scale)
-    figure3_add_midpoint!(C, offdiagonal, lookup, 1, 0, scale)
+    diagonal, offdiagonal = figure5_source_polynomials(configuration["model"])
+    scale = figure5_source_prefactor(configuration["radiation"])
+    figure5_add_midpoint!(C, diagonal, lookup, 0, 0, scale)
+    figure5_add_midpoint!(C, diagonal, lookup, 1, 1, -scale)
+    figure5_add_midpoint!(C, offdiagonal, lookup, 0, 1, scale)
+    figure5_add_midpoint!(C, offdiagonal, lookup, 1, 0, scale)
     C
 end
 
@@ -968,7 +967,7 @@ export BRFactorCache,
     MolecularBath,
     radiation_rate,
     source_weights,
-    figure3_mannouch_source,
+    figure5_mannouch_source,
     operator_reference_phonons,
     phonon_action_ket
 end

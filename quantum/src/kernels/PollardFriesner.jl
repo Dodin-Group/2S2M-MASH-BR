@@ -118,7 +118,7 @@ Exponential coefficients such that, in the secular approximation, each
 initial coherence evolves independently as
 rho[i, j](t) = rho[i, j](0) exp(coeff[i, j] t): the coherent phase
 -i omega_ij plus the bath-induced decay from the diagonal factor entries.
-Used to reconstruct SBR density matrices between population snapshots.
+Used to reconstruct SBR density matrices at the saved population times.
 """
 function secular_coherence_coefficients(ops)
     N = size(ops.omega, 1)

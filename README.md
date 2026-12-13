@@ -2,7 +2,7 @@
 
 Code for comparing coordinate space wavepacket dynamics for the two-state, two-mode model of retinal photoisomerisation, obtained through Bloch-Redfield master equation approaches and through the mapping approach to surface hopping (MASH). The repository reproduces Figures 2-8 of the study:
 
-**Secularisation Distorts Early-Time Wavepacket Structure in Nonadiabatic Dynamics Underlying Retinal Photophysics**
+**Nonclassicality and noise-induced coherences in Coordinate-Resolved Vibronic Motion**
 
 Numerical calculations are written in Julia. Figures use CairoMakie and matplotlib.
 

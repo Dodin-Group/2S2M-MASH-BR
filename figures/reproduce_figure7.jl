@@ -1,4 +1,4 @@
-"""Figure 7: full illuminated-state tuning-mode Wigner distributions."""
+"""Figure 7: tuning-mode Wigner distributions of the full illuminated state."""
 function figure7!(p)
     wigner_figure!(p, "rad", 7)
 end

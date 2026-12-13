@@ -1,28 +1,27 @@
 # Figure 5 uses 44 primitive kets projected onto all 856 vibronic states. Build them once with
-# scripts/build_figure5_reference.jl. The columns compare a one-step FC increment, three independent
-# optical source increments and the normalised FC minus PSBR optical preparation before FC
-# propagation.
+# scripts/build_figure5_reference.jl. The first four columns show each initial operator
+# plus its first-order increment. The fifth compares the normalised FC and PSBR preparations.
 
 """Matrix and coordinate diagonal of exactly the same retained operator K*C*K'."""
-function figure3_project(kets, coordinate_kets, C)
+function figure5_project(kets, coordinate_kets, C)
     rho = kets*C*kets'
     coordinate = real.(vec(sum((coordinate_kets*C) .* conj.(coordinate_kets); dims = 2)))
     (rho+rho')/2, coordinate
 end
 
 """Remove the fixed optical-ground row/column before normalising and subtracting."""
-function figure3_excited(kets, coordinate_kets, ground, ground_coordinate, C)
+function figure5_excited(kets, coordinate_kets, ground, ground_coordinate, C)
     overlap = vec(ground'*kets)
     K = kets-ground*transpose(overlap)
     G = coordinate_kets-ground_coordinate*transpose(overlap)
-    rho, coordinate = figure3_project(K, G, C)
+    rho, coordinate = figure5_project(K, G, C)
     population = real(tr(rho))
     # Condition on an excited block only if it carries positive weight.
     population > 0 || error("Figure 5 preparation has no positive excited weight")
     rho/population, coordinate/population
 end
 
-function compute_figure3_operators(source; dt_fs = 1.0)
+function compute_figure5_operators(source; dt_fs = 1.0)
     data = npzread(source)
     configuration = TOML.parse(String(copy(data["model_toml"])))
     names = split(String(copy(data["ket_names"])), '\n')
@@ -44,23 +43,23 @@ function compute_figure3_operators(source; dt_fs = 1.0)
         D[index["a_$(bath)_fc"], index["pminus_adjoint_$(bath)_fc"]] += 1
     end
     Cfc = C0+dt_fs*D
-    source_coefficients = figure3_mannouch_source(data, configuration)
+    source_coefficients = figure5_mannouch_source(data, configuration)
     Cmash = dt_fs*source_coefficients
     Cmash[g, g] += 1
     rates = vec(data["pump_rates_fs"])
     Cpsbr = zeros(ComplexF64, nk, nk)
     Cpsbr[g, g] = 1-dt_fs*sum(rates)
     Cpsbr[q, q]=dt_fs
-    fc, fc_grid = figure3_project(K, G, Cfc)
-    mash, mash_grid = figure3_project(K, G, Cmash)
-    psbr, psbr_grid = figure3_project(K, G, Cpsbr)
+    fc, fc_grid = figure5_project(K, G, Cfc)
+    mash, mash_grid = figure5_project(K, G, Cmash)
+    psbr, psbr_grid = figure5_project(K, G, Cpsbr)
     ground, ground_grid = K[:, g], G[:, g]
     sbr = complex.(Matrix(Diagonal(dt_fs*rates))) + (1-dt_fs*sum(rates))*(ground*ground')
     sbr_grid = dt_fs*vec(data["sbr_gain_coordinate"]) + (1-dt_fs*sum(rates))*abs2.(ground_grid)
     # Compare the initial FC preparation with the PSBR optical preparation before applying any FC
     # phonon increment.
-    fc_prepared, fc_prepared_grid = figure3_excited(K, G, ground, ground_grid, C0)
-    rad_prepared, rad_prepared_grid = figure3_excited(K, G, ground, ground_grid, Cpsbr)
+    fc_prepared, fc_prepared_grid = figure5_excited(K, G, ground, ground_grid, C0)
+    rad_prepared, rad_prepared_grid = figure5_excited(K, G, ground, ground_grid, Cpsbr)
     matrices = cat(
         (reshape(a, 1, n, n) for a in (fc, mash, psbr, sbr, fc_prepared-rad_prepared))...;
         dims = 1,
@@ -71,7 +70,7 @@ function compute_figure3_operators(source; dt_fs = 1.0)
         enumerate((fc_grid, mash_grid, psbr_grid, sbr_grid, fc_prepared_grid-rad_prepared_grid))
         coordinates[i, :, :, :] .= permutedims(reshape(grid, np, nx, 2), (3, 2, 1))
     end
-    initial_fc, _ = figure3_project(K, G, C0)
+    initial_fc, _ = figure5_project(K, G, C0)
     Dict{String,Any}(
         "matrices"=>matrices,
         "coordinate_panels_signed"=>coordinates,
@@ -100,11 +99,11 @@ function pool_magnitude(a, block)
     ]
 end
 
-function prepare_figure3_plot(source, destination)
-    # Form the signed differences before transforming to coordinates and taking moduli. Scale FC by
-    # its post-action maximum, radiation by dt*max(r_i), and each displayed sheet by its own maximum.
+function prepare_figure5_plot(source, destination)
+    # Subtract the signed preparations before taking magnitudes. Scale FC by its post-action
+    # maximum, radiation by dt*max(r_i), and each displayed sheet by its own maximum.
     started = time()
-    data = compute_figure3_operators(source)
+    data = compute_figure5_operators(source)
     raw, coordinates = data["matrices"], data["coordinate_panels_signed"]
     n, block = only(data["nstates"]), only(data["matrix_pool"])
     fc, rad = only(data["fc_response_scale"]), only(data["radiative_response_scale"])
@@ -133,10 +132,10 @@ function prepare_figure3_plot(source, destination)
     write_json(
         destination*".json",
         Dict(
-            "DVR_independent"=>true,
+            "basis"=>"Bundled DVR projections",
             "states"=>n,
-            "target_time_fs"=>1.0,
-            "method"=>"Mannouch two-state MASH",
+            "increment_fs"=>only(data["target_time_fs"]),
+            "MASH_source"=>"Mannouch two-state MASH",
             "construction"=>"independent instantaneous source; exact spin moments and Gaussian inverse Wigner",
             "trajectory_inputs"=>false,
             "stored_MASH_operator_input"=>false,

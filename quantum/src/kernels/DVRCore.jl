@@ -2,12 +2,7 @@
 General DVR building blocks, independent of the 2S2M model.
 Any number of nuclear coordinates (open interval -> sinc DVR, periodic angle
 -> Fourier DVR) and any number of electronic states with a diabatic
-potential sampled on the grid:
-
-    x, dx = linear_grid(-7.0, 7.0, 64)
-    Tx = KE_sinc(64, dx, 0.5 / mass)
-    Tnuc = kron_sum([Tx, Tphi])
-    H = assemble_diabatic_hamiltonian(Tnuc, Vdia)
+potential sampled on the grid.
 
 Grid storage: with coordinates (x, phi) the flat index is
 (ix - 1) * Nphi + ip. The last coordinate varies fastest, and the

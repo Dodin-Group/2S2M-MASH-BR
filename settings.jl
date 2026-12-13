@@ -70,6 +70,7 @@ Base.@kwdef struct RadiationParameters
     photon_occupation::Float64
     intensity_scale::Float64
     ground_index::Int
+    mash_delta_p::Float64 = 1.0
 end
 
 Base.@kwdef struct DynamicsParameters

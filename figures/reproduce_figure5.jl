@@ -1,4 +1,4 @@
-"""Figure 5: dynamics-independent operator-action validation, using fixed projections."""
+"""Figure 5: FC and radiative preparation operators from fixed DVR projections."""
 function figure5!(p)
     stage!(
         p,

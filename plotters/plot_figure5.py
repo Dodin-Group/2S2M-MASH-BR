@@ -24,10 +24,10 @@ from matplotlib.ticker import FuncFormatter
 
 HERE = Path(__file__).resolve().parent
 TARGET_MANUSCRIPT_PPI = float(os.environ.get("MASH_BR_RASTER_PPI", "600"))
-# Apply the operator figure's 63.1912% reduction when choosing the raster resolution.
-FIGURE3_MANUSCRIPT_SCALE = 400.0 / 633.0
-FIGURE3_RASTER_DPI = TARGET_MANUSCRIPT_PPI * FIGURE3_MANUSCRIPT_SCALE
-FIGURE3_FONT_SCALE = 1.15
+# Scale the raster resolution for the printed width.
+FIGURE5_MANUSCRIPT_SCALE = 400.0 / 633.0
+FIGURE5_RASTER_DPI = TARGET_MANUSCRIPT_PPI * FIGURE5_MANUSCRIPT_SCALE
+FIGURE5_FONT_SCALE = 1.15
 STATE_LABEL_POSITION = (0.06, 0.88)
 
 
@@ -37,10 +37,7 @@ def main():
     )
     OUTDIR.mkdir(parents=True, exist_ok=True)
     default = OUTDIR / "figure5_plot_data.npz"
-    older = OUTDIR / "figure3_plot_data.npz"
-    if not default.is_file() and older.is_file():
-        default = older
-    DATA = Path(os.environ.get("FIG5_PLOT_PAYLOAD", os.environ.get("FIG3_PLOT_PAYLOAD", default)))
+    DATA = Path(os.environ.get("FIG5_PLOT_PAYLOAD", default))
     with np.load(DATA, allow_pickle=False) as payload:
         matrices = payload["matrices"]
         coordinate_display = payload["coordinate_display"]
@@ -67,10 +64,10 @@ def main():
     # panels show coordinate diagonals after subtraction and transformation, with each sheet scaled to
     # its maximum.
     FIGURE_PANEL_WHITE = np.asarray((253.0 / 255.0, 251.0 / 255.0, 243.0 / 255.0, 1.0))
-    FIGURE2_S0_ZERO = FIGURE_PANEL_WHITE
-    FIGURE2_S0_MAX = np.asarray((0.780, 0.050, 0.050, 1.0))
-    FIGURE2_S1_ZERO = FIGURE_PANEL_WHITE
-    FIGURE2_S1_MAX = np.asarray((0.150, 0.250, 0.900, 1.0))
+    S0_ZERO = FIGURE_PANEL_WHITE
+    S0_MAX = np.asarray((0.780, 0.050, 0.050, 1.0))
+    S1_ZERO = FIGURE_PANEL_WHITE
+    S1_MAX = np.asarray((0.150, 0.250, 0.900, 1.0))
 
     latex_style(
         {
@@ -78,13 +75,13 @@ def main():
             "font.family": "serif",
             "font.serif": ["Computer Modern Roman", "CMU Serif", "DejaVu Serif"],
             "mathtext.fontset": "cm",
-            "font.size": 14 * FIGURE3_FONT_SCALE,
-            "axes.titlesize": 15.5 * FIGURE3_FONT_SCALE,
-            "axes.labelsize": 14 * FIGURE3_FONT_SCALE,
-            "xtick.labelsize": 13 * FIGURE3_FONT_SCALE,
-            "ytick.labelsize": 13 * FIGURE3_FONT_SCALE,
+            "font.size": 14 * FIGURE5_FONT_SCALE,
+            "axes.titlesize": 15.5 * FIGURE5_FONT_SCALE,
+            "axes.labelsize": 14 * FIGURE5_FONT_SCALE,
+            "xtick.labelsize": 13 * FIGURE5_FONT_SCALE,
+            "ytick.labelsize": 13 * FIGURE5_FONT_SCALE,
             "figure.dpi": 160,
-            "savefig.dpi": FIGURE3_RASTER_DPI,
+            "savefig.dpi": FIGURE5_RASTER_DPI,
             "pdf.fonttype": 42,
             "ps.fonttype": 42,
         }
@@ -99,9 +96,9 @@ def main():
 
     def sequential_state_cmap(state):
         pale_zero, positive_max = (
-            (FIGURE2_S0_ZERO, FIGURE2_S0_MAX)
+            (S0_ZERO, S0_MAX)
             if state == 0
-            else (FIGURE2_S1_ZERO, FIGURE2_S1_MAX)
+            else (S1_ZERO, S1_MAX)
         )
         colours = np.linspace(pale_zero, positive_max, 512)
         name = (
@@ -170,7 +167,7 @@ def main():
         )
         axis.set_title(
             title,
-            fontsize=(13.5 if column == 4 else 14.0) * FIGURE3_FONT_SCALE,
+            fontsize=(13.5 if column == 4 else 14.0) * FIGURE5_FONT_SCALE,
             pad=8.0,
         )
         axis.set_box_aspect(1)
@@ -193,8 +190,8 @@ def main():
     )
     for colorbar, label in matrix_colorbars:
         colorbar.set_ticks((1.0e-16, 1.0e-12, 1.0e-8, 1.0e-4, 1.0e-1))
-        colorbar.ax.tick_params(labelsize=11.25 * FIGURE3_FONT_SCALE)
-        colorbar.set_label(label, fontsize=11.0 * FIGURE3_FONT_SCALE)
+        colorbar.ax.tick_params(labelsize=11.25 * FIGURE5_FONT_SCALE)
+        colorbar.set_label(label, fontsize=11.0 * FIGURE5_FONT_SCALE)
     matrix_colorbars[0][0].ax.yaxis.set_ticks_position("left")
     matrix_colorbars[0][0].ax.yaxis.set_label_position("left")
 
@@ -224,7 +221,7 @@ def main():
                     labelleft=True,
                     right=False,
                     labelright=False,
-                    labelsize=13 * FIGURE3_FONT_SCALE,
+                    labelsize=13 * FIGURE5_FONT_SCALE,
                     pad=4.0,
                 )
         else:
@@ -286,7 +283,7 @@ def main():
     )
     for colorbar, label, limit in sector_colorbars:
         colorbar.set_ticks((0.0, 0.5 * limit, limit))
-        colorbar.ax.tick_params(labelsize=11.25 * FIGURE3_FONT_SCALE)
+        colorbar.ax.tick_params(labelsize=11.25 * FIGURE5_FONT_SCALE)
         colorbar.ax.yaxis.set_major_formatter(
             FuncFormatter(lambda value, _: f"{value:g}")
         )

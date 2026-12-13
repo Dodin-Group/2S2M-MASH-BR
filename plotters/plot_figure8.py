@@ -14,11 +14,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-PAIRS = (
-    ("MASH_PSBR", r"MASH \& PSBR", "#7B3294", "-"),
-    ("MASH_SBR", r"MASH \& SBR", "#D95F02", "-"),
-    ("PSBR_SBR", r"PSBR \& SBR", "#007C91", "-"),
-)
+def comparison_curves(data, kind, method):
+    pairs = (f"MASH_{method}", "MASH_SBR", f"{method}_SBR")
+    return {pair: data[f"{kind}_{pair}"] for pair in pairs}
+
+
 STEM = "fig8"
 
 
@@ -63,15 +63,15 @@ def draw_panel(
     y_limit,
     start_time=0.0,
 ):
-    for key, label, color, style in PAIRS:
+    for key, color in zip(curves, ("#7B3294", "#D95F02", "#007C91")):
         axis.plot(
             times,
             curves[key],
             color=color,
             linewidth=1.6,
-            linestyle=style,
+            linestyle="-",
             marker="o" if len(times) == 1 else None,
-            label=label,
+            label=key.replace("_", r" \& "),
         )
     axis.set_xlim(start_time if start_time < end_time else 0.0, end_time)
     axis.set_ylim(0.0, y_limit)
@@ -130,11 +130,8 @@ def render(
         va="bottom",
         fontsize=12.89,
     )
-    for axis, quantum_method in zip(axes, ("BR", "PSBR")):
-        handles, pair_labels = axis.get_legend_handles_labels()
-        labels = [label.replace("PSBR", quantum_method) for label in pair_labels]
+    for axis in axes:
         axis.legend(
-            handles=handles, labels=labels,
             loc="upper left" if axis is axes[0] else "upper right",
             bbox_to_anchor=(0.06 if axis is axes[0] else 0.94, 0.94),
             fontsize=8.12,
@@ -166,9 +163,9 @@ def main():
         render(
             args.output_dir,
             z["fc_times_fs"],
-            {p: z["fc_" + p] for p, *_ in PAIRS},
+            comparison_curves(z, "fc", "BR"),
             z["rad_times_fs"],
-            {p: z["rad_" + p] for p, *_ in PAIRS},
+            comparison_curves(z, "rad", "PSBR"),
             float(z["fc_end_fs"][0]),
             float(z["rad_end_fs"][0]),
             float(z["y_limit"][0]),

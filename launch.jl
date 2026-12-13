@@ -1,6 +1,6 @@
-"""Dynamics preparations in paper order: FC BR, FC MASH, radiative BR, radiative MASH.
+"""Franck–Condon relaxation (BR, SBR, MASH) and incoherent excitation (PSBR, SBR, MASH).
 
-BR launches return a density matrix and its diagonal in the retained vibronic
+Quantum launches return a density matrix and its diagonal in the retained vibronic
 basis. MASH launches fill a trajectory and return its population/coherence
 weights. Nuclear coordinates are x and phi, with the phonon coordinates after
 them. Molecular energies are in eV and the propagation uses hbar = 1.
@@ -40,7 +40,7 @@ function fc_launch_br(runtime)
     # Check that the retained basis contains some of the projected packet before normalising it.
     norm_c > 0 || error("Franck-Condon launch projects to zero in the retained eigenbasis.")
     c ./= norm_c
-    return (; rho = c*c', p = abs2.(c))
+    return (; rho = c*c', p = abs2.(c), c)
 end
 
 "Return the normalised FC density and populations in the retained vibronic basis."
@@ -69,7 +69,7 @@ function fc_launch_mash!(traj, m::MolecularBath, rng)
     initial_weights(traj.spin, bloch)
 end
 
-# Under radiation the BR initial condition is the vibronic ground eigenstate.
+# PSBR and SBR start from the same coupled vibronic ground eigenstate under irradiation.
 
 """Return the optical-ground projector |g><g| and its diagonal populations.
 
@@ -85,7 +85,7 @@ function ground_initial_density(basis::VibronicBasis, ground_index::Int = 1)
     rho[ground_index, ground_index] = 1.0
     populations = zeros(Float64, nstates)
     populations[ground_index] = 1.0
-    return (; rho, p = populations)
+    return (; rho, p = populations, c = copy(populations))
 end
 
 # For radiative MASH, sample the harmonic vacuum on the lower surface before applying the optical
@@ -111,11 +111,21 @@ function ground_widths(m)
     )
 end
 
-"""Fill traj with a radiative ground sample and return (w_pop,w_coh), advancing rng.
+# Mannouch and Kelly, SI Eq. (S4b). The bare adiabatic Bloch vector is
+# (sqrt(1-ΔP²), 0, -ΔP). Return it in the fixed diabatic frame.
+@inline function radiative_bloch(m, q)
+    k,d = molecular_terms(m,q)
+    r = hypot(k,d)
+    dp = m.mash_delta_p
+    u = sqrt(1-dp^2)
+    ((k*u-d*dp)/r, 0.0, (-d*u-k*dp)/r)
+end
 
-The electronic input is the lower bare molecular adiabatic projector, rotated
-to the bath-dressed basis used by the trajectory. The nuclear harmonic vacuum
-is not BR's lowest coupled vibronic eigenstate. These are pre-excitation weights.
+"""Fill traj with a radiative sample and return (w_pop,w_coh), advancing rng.
+
+Rotate the bare molecular preparation to the bath-dressed trajectory basis.
+The paper uses ΔP=1. Other values introduce an upper population before illumination.
+The harmonic Wigner preparation approximates the coupled vibronic ground state used by PSBR and SBR.
 The later paired optical gain/loss insertion is Bath.source_weights in bath.jl,
 called at the sampled source midpoint by scripts/mash_collect.jl.
 """
@@ -126,9 +136,7 @@ function radiative_launch_mash!(traj, m::MolecularBath, rng)
     traj.q[2] = randn(rng)*g.qphi
     traj.p[2] = randn(rng)*g.pphi
     sample_bath_and_spin!(traj, m, rng)
-    k, d = molecular_terms(m, traj.q)
-    r = hypot(k, d)
-    bloch = diab_to_ad((-d/r, 0.0, -k/r), traj.diabatic_half_gap, traj.diabatic_coupling)
+    bloch = diab_to_ad(radiative_bloch(m,traj.q), traj.diabatic_half_gap, traj.diabatic_coupling)
     initial_weights(traj.spin, bloch)
 end
 

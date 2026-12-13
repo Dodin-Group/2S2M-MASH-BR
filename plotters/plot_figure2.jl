@@ -7,7 +7,7 @@ using Printf
 const GeometryBasics = CairoMakie.GeometryBasics
 
 const TARGET_MANUSCRIPT_PPI = parse(Float64, get(ENV, "MASH_BR_RASTER_PPI", "600"))
-# Account for the structural figure's 15.5971% print reduction and CairoMakie's 96 ppi raster base.
+# Scale CairoMakie's 96 ppi raster for the ratio of printed width to standalone width.
 const FIGURE2_MANUSCRIPT_SCALE = 192.0 / 1231.0
 const FIGURE2_RASTER_SCALE = TARGET_MANUSCRIPT_PPI * FIGURE2_MANUSCRIPT_SCALE / 96.0
 
@@ -19,7 +19,7 @@ end
 to_fvec(a) = Float64.(vec(a))
 to_ivec(a) = Int.(vec(a))
 
-"""Draw the three selected eigenstates and PES from `prepare_eigenstructure_plot_data` output."""
+"""Draw the three selected eigenstates and potential cuts from `eigenstructure_plot_payload`."""
 function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font = 105)
     d = NPZ.npzread(npzpath)
 
@@ -481,14 +481,6 @@ end
 root = get(ENV, "MASH_BR_RUN_ROOT", dirname(@__DIR__))
 derived = joinpath(root, "output/paper/derived")
 npzpath = joinpath(derived, "figure2_plot_data.npz")
-if !isfile(npzpath) && isdir(derived)
-    # Identify a saved eigenstructure payload by its contents when its filename differs.
-    candidates = filter(readdir(derived; join=true)) do path
-        isfile(path) && endswith(path, "_plot_data.npz") &&
-            haskey(NPZ.npzread(path, ["visible_levels"]), "visible_levels")
-    end
-    length(candidates) == 1 && (npzpath = only(candidates))
-end
 outdir = get(ENV, "FIGURE_OUTPUT_DIR", joinpath(root, "output/paper/figures"))
 outpath = joinpath(outdir, "fig2.pdf")
 

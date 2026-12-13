@@ -1,6 +1,5 @@
 # Invert the nuclear Wigner transform on finite midpoint and momentum bins. DVR vectors store S0 then
-# S1, phi fastest. Accumulate in Float64, round to ComplexF32, transform in ComplexF64 and project
-# with Float32 BLAS. The inverse kernel divides by N_valid; spatial densities divide by all launches.
+# S1, phi fastest. Accumulate, transform and project in double precision.
 """Midpoint/momentum-bin inverse-Wigner readout on the molecular DVR."""
 struct GridWigner
     nx::Int
@@ -27,17 +26,16 @@ end
 """Reusable FFT/projection workspace. Reconstruction mutates buffers, not the basis."""
 struct BinnedReadout{P}
     grid::GridWigner
-    basis::Tuple{Matrix{Float32},Matrix{Float32}}
+    basis::Tuple{Matrix{Float64},Matrix{Float64}}
     orbits::Vector{Int}
     nphi_reduced::Int
-    phases::Matrix{ComplexF32}
+    phases::Matrix{ComplexF64}
     histogram::Array{ComplexF64,3}
-    characteristic::Array{ComplexF32,3}
     fft_plan::P
-    kernel::Matrix{ComplexF32}
-    real_kernel::Matrix{Float32}
-    product::Matrix{Float32}
-    projected::Matrix{Float32}
+    kernel::Matrix{ComplexF64}
+    real_kernel::Matrix{Float64}
+    product::Matrix{Float64}
+    projected::Matrix{Float64}
 end
 
 """Readout for the real positive-parity basis on the paper's even phi grid.
@@ -59,17 +57,16 @@ function BinnedReadout(g::GridWigner, vectors)
     rows = [ix*g.nphi+p for ix = 0:(g.nx-1) for p in representatives]
     scale = sqrt(2.0)
     basis = (
-        Matrix{Float32}(undef, length(rows), size(vectors, 2)),
-        Matrix{Float32}(undef, length(rows), size(vectors, 2)),
+        Matrix{Float64}(undef, length(rows), size(vectors, 2)),
+        Matrix{Float64}(undef, length(rows), size(vectors, 2)),
     )
     for k in axes(vectors, 2), (i, row) in enumerate(rows)
-        basis[1][i, k] = Float32(scale*vectors[row, k])
-        basis[2][i, k] = Float32(scale*vectors[row+nd, k])
+        basis[1][i, k] = scale*vectors[row, k]
+        basis[2][i, k] = scale*vectors[row+nd, k]
     end
-    phases = Matrix{ComplexF32}(undef, g.npx, g.npp)
+    phases = Matrix{ComplexF64}(undef, g.npx, g.npp)
     for phi_offset = (-g.nphi÷2):(g.nphi÷2-1), dx = (-g.nx+1):(g.nx-1)
-        angle = Float32(dx)*Float32(pi/g.npx) + Float32(phi_offset)*Float32(pi/g.npp)
-        phases[dx+g.nx, phi_offset+g.nphi÷2+1] = complex(cos(angle), sin(angle))
+        phases[dx+g.nx, phi_offset+g.nphi÷2+1] = cispi(dx/g.npx+phi_offset/g.npp)
     end
     hist = zeros(ComplexF64, g.npp, g.npx, g.batch_q)
     FFTW.set_num_threads(Threads.nthreads())
@@ -82,12 +79,11 @@ function BinnedReadout(g::GridWigner, vectors)
         nr,
         phases,
         hist,
-        zeros(ComplexF32, size(hist)),
         plan,
-        zeros(ComplexF32, d, d),
-        zeros(Float32, d, d),
-        zeros(Float32, d, n),
-        zeros(Float32, n, n),
+        zeros(ComplexF64, d, d),
+        zeros(Float64, d, d),
+        zeros(Float64, d, n),
+        zeros(Float64, n, n),
     )
 end
 
@@ -131,18 +127,13 @@ function fill_histogram!(reader, frame, order, offsets, qs, component)
             h[p%g.npp+1, p÷g.npp+1, local_q] += value
         end
     end
-    # Round the histogram to ComplexF32 before the higher-precision Fourier transform used by the
-    # production readout.
-    @inbounds for i in eachindex(h)
-        h[i] = ComplexF32(h[i])
-    end
 end
 
 """Accumulate the transformed midpoint batch into the parity-folded nuclear kernel."""
 function fill_kernel!(reader, qs)
-    g, k, c, phase = reader.grid, reader.kernel, reader.characteristic, reader.phases
+    g, k, c, phase = reader.grid, reader.kernel, reader.histogram, reader.phases
     nr, orbits = reader.nphi_reduced, reader.orbits
-    scale = 0.5f0
+    scale = 0.5
     # Assign complete x-column blocks and their reflected partners to the same worker.
     Threads.@threads for jx = 0:(g.nx-1)
         @inbounds for (local_q, q) in enumerate(qs)
@@ -191,20 +182,17 @@ function reconstruct!(reader::BinnedReadout, frame::CollectedFrame)
     occupied = findall(!iszero, counts)
     valid = length(order)
     rho = zeros(ComplexF64, size(reader.projected))
-    scale = Float32(g.np / valid)
+    valid > 0 || error("No valid trajectory records")
     for component = 1:3
         fill!(reader.kernel, 0)
         for lo = 1:g.batch_q:length(occupied)
             qs = view(occupied, lo:min(lo+g.batch_q-1, length(occupied)))
             fill_histogram!(reader, frame, order, offsets, qs, component)
             reader.fft_plan * reader.histogram
-            @inbounds for i in eachindex(reader.characteristic)
-                reader.characteristic[i] = ComplexF32((reader.histogram[i]/g.np)*scale)
-            end
             fill_kernel!(reader, qs)
         end
         block = project!(reader, component)
         rho .+= component < 3 ? block : block + block'
     end
-    (rho+rho')/2
+    (rho+rho')/(2valid)
 end

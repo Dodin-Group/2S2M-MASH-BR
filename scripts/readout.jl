@@ -4,9 +4,9 @@ const BASE=dirname(@__DIR__)
 const RUN=get(ENV, "MASH_BR_RUN_ROOT", BASE)
 
 """
-Consume compact FC/radiation frames alongside matching BR matrices in time order.
-For each frame, commit the raw MASH operator and Figure 8 comparison record before
-deleting its temporary trajectory inputs. BR files and raw MASH operators remain.
+Read FC or radiative gain records alongside both quantum operators in time order.
+Save each reconstructed MASH operator before normalisation and remove the
+temporary records once the corresponding Figure 8 distances have been saved.
 Only radiation's comparison copies exclude the optical-ground row and column.
 """
 function process_case(kind)
@@ -17,43 +17,42 @@ function process_case(kind)
     paper=joinpath(RUN, "output/paper")
     basis=npzread(joinpath(paper, "basis/dynamics.npz"), ["vecs", "x", "phi"])
     reader=BinnedReadout(GridWigner(vec(basis["x"]), vec(basis["phi"])), basis["vecs"])
+    temporary=joinpath(RUN, contract["temporary_path"])
+    initial=read_array(joinpath(temporary,"launch.bin"),(8,contract["ntraj"]))
+    control=Readout.launch_control(reader,initial,basis,contract["settings"],Symbol(kind))
+    initial=nothing
     basis=nothing
     GC.gc()
-    temporary=joinpath(RUN, contract["temporary_path"])
-    times_key = haskey(contract, "operator_times_fs") ? "operator_times_fs" : "figure5_times_fs"
-    counts=Dict(zip(contract[times_key], result["record_counts"]))
+    counts = Dict(zip(contract["operator_times_fs"], result["record_counts"]))
     destination=joinpath(RUN, "output/paper/derived/figure8_records", kind)
     matrices=joinpath(RUN, "output/paper/raw", kind*"_mash_operators")
     mkpath(destination)
     mkpath(matrices)
-    with_matrix_streams(
-        Readout.quantum_input(joinpath(paper, "raw"), kind, "psbr"),
-        joinpath(paper, "raw", kind*"_sbr.npz"),
-    ) do psbr_stream, sbr_stream
+    with_matrix_streams(Readout.quantum_files(joinpath(paper, "raw"), kind)...) do br_stream, sbr_stream
         # Match the lengths of the two quantum histories before pairing their operators.
-        psbr_stream.times==sbr_stream.times || error("PSBR/SBR operator schedules do not match")
-        for (index, ((psbr_time_fs, psbr), (sbr_time_fs, sbr))) in
-            enumerate(zip(psbr_stream, sbr_stream))
+        br_stream.times==sbr_stream.times || error("$kind quantum operator schedules do not match")
+        for (index, ((br_time_fs, br), (sbr_time_fs, sbr))) in
+            enumerate(zip(br_stream, sbr_stream))
             # Check that both matrices refer to the same physical snapshot.
-            psbr_time_fs == sbr_time_fs || error("PSBR/SBR operator times do not match")
-            frame_time_fs=Int(psbr_time_fs)
-            haskey(counts, frame_time_fs) || continue
+            br_time_fs == sbr_time_fs || error("$kind quantum operator times do not match")
+            frame_time_fs=Int(br_time_fs)
+            kind=="rad" && iszero(frame_time_fs) && continue
             started=time()
             frame_path=joinpath(temporary, "frame_$frame_time_fs.bin")
             mash=with_frame(frame_path, contract["ntraj"], counts[frame_time_fs]) do frame
-                reconstruct!(reader, frame)
+                reconstruct_controlled!(reader,frame,control)
             end
             native_path=joinpath(matrices, "rho_"*lpad(frame_time_fs, 3, '0')*"fs.npy")
             npzwrite(native_path*".tmp", mash)
             mv(native_path*".tmp", native_path; force = true)
             # Save the MASH operator before the optical-ground projection specific to Figure 8(b).
-            distances, metric=evaluate_superfidelity_metric(mash, psbr, sbr; ground_index)
+            distances, metric=evaluate_superfidelity_metric(mash, br, sbr; ground_index)
             write_json(
                 joinpath(destination, "frame_"*lpad(index-1, 3, '0')*".json"),
                 Dict(
                     "case"=>kind,
                     "frame"=>index-1,
-                    "time_fs"=>psbr_time_fs,
+                    "time_fs"=>br_time_fs,
                     "superfidelity_distances"=>distances,
                     "superfidelity_metric"=>metric,
                 ),
@@ -73,6 +72,7 @@ function process_case(kind)
         end
     end
     rm(joinpath(temporary, "trace_weights.bin"))
+    rm(joinpath(temporary,"launch.bin"))
     rm(temporary)
 end
 
@@ -83,9 +83,9 @@ function read_array(path, shape)
 end
 
 """
-Combine MASH snapshots/yield moments and BR coordinate data for Figure 3 or 6.
+Combine MASH and quantum results for the FC densities (Figure 3) or radiative response (Figure 6).
 Writes a renderer-ready NPZ plus preparation metadata and returns the NPZ path.
-Every requested snapshot must be present in both BR and MASH output.
+All three methods must have the requested snapshots.
 """
 function prepare_mannouch_density(kind, output)
     path=joinpath(RUN, "output/mash", kind)
@@ -119,9 +119,9 @@ function prepare_mannouch_density(kind, output)
         "end_time_fs"=>[Float64(contract["end_fs"])],
     )
     raw=joinpath(RUN, "output/paper/raw")
-    for method in ("psbr", "sbr")
+    for method in Readout.quantum_methods(kind)
         quantum_data=npzread(
-            Readout.quantum_input(raw, kind, method),
+            joinpath(raw, "$(kind)_$(method).npz"),
             [
                 "time_step_fs",
                 "times_fs",
@@ -137,7 +137,7 @@ function prepare_mannouch_density(kind, output)
         # Read the requested quantum and MASH times exactly; interpolation would compare different
         # propagation histories.
         all(t -> t in times, snapshots) ||
-            error("BR output lacks a requested snapshot. Rerun the quantum stage.")
+            error("Quantum output lacks a requested snapshot. Rerun the quantum stage.")
         selected=cat([rho[:, :, :, findfirst(==(t), times)] for t in snapshots]...; dims = 4)
         payload[method*"_density"]=permutedims(selected, (4, 1, 2, 3))
         payload[method*"_times_fs"]=times
@@ -157,7 +157,7 @@ function prepare_mannouch_density(kind, output)
             "raw_estimator"=>true,
             "FC_95_percent_yield_band"=>kind=="fc",
             "radiation_significance_mask"=>false,
-            "BR_snapshot_readout"=>"Exact requested integration steps",
+            "quantum_snapshot_readout"=>"Exact requested integration steps",
         ),
     )
     destination
@@ -187,10 +187,10 @@ function export_endpoints(output; expected_time_fs = 3000.0)
             "times_fs"=>[Float64(expected_time_fs)],
             key=>density[1:2, :, :, i:i],
         )
-        for method in ("mash", kind == "fc" ? "br" : "psbr", "sbr")
+        for method in ("mash", Readout.quantum_methods(kind)...)
             if method != "mash"
                 raw = npzread(
-                    Readout.quantum_input(joinpath(RUN, "output/paper/raw"), kind, method),
+                    joinpath(RUN, "output/paper/raw/$(kind)_$(method).npz"),
                     ["times_fs", "x_grid", "phi_grid", key],
                 )
                 last(raw["times_fs"]) == expected_time_fs ||
@@ -221,13 +221,13 @@ function main()
         println(Readout.prepare_wigner_plot(joinpath(RUN,"output"), split(kind,'-')[2], out))
     elseif kind in ("fc", "rad")
         println(prepare_mannouch_density(kind, out))
-    elseif kind in ("operator-action", "figure3")
-        println(prepare_figure3_plot(fixed, joinpath(out, "figure5_plot_data.npz")))
-    elseif kind in ("operator-distances", "figure5")
+    elseif kind == "operator-action"
+        println(prepare_figure5_plot(fixed, joinpath(out, "figure5_plot_data.npz")))
+    elseif kind == "operator-distances"
         println(
-            prepare_figure5_plot(
-                Readout.saved_input(joinpath(RUN, "output/paper/derived"), "figure8_records", "figure5_records"),
-                Readout.saved_input(joinpath(RUN, "audit"), "figure8_config.json", "figure5_config.json"),
+            prepare_figure8_plot(
+                joinpath(RUN, "output/paper/derived/figure8_records"),
+                joinpath(RUN, "audit/figure8_config.json"),
                 out,
             ),
         )

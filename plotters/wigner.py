@@ -11,7 +11,7 @@ from dynamics import plt, setup_style
 from display import SIGNED_CMAP, SignedPowerNorm, coordinate_extent
 
 
-def movie_panel_limit(field):
+def panel_limit(field):
     # Round the largest absolute Wigner value up to a one-digit symmetric scale for this panel.
     maximum = float(np.abs(field).max())
     exponent = int(np.floor(np.log10(maximum))) if maximum else 0
@@ -70,7 +70,7 @@ def render(preparation, times, x_grid, px_grid, fields, stem):
                     label(left - x_label_offset, y0 + side / 2, r'$x$', axis_label_size,
                           rotation=90, ha='center', va='center')
                 field = fields[:, :, col, row]
-                step, exponent, limit = movie_panel_limit(field)
+                step, exponent, limit = panel_limit(field)
                 ax = axes(x0, y0, side, side)
                 pic = ax.imshow(field, extent=extent, origin='lower', aspect='auto',
                                 cmap=cmap, norm=SignedPowerNorm(limit), interpolation='nearest')

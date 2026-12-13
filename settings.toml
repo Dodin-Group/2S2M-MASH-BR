@@ -45,6 +45,8 @@ maximum_phi = 0.350
 modes_per_channel = 80
 
 [radiation]
+# Lower minus upper adiabatic population at the MASH launch.
+mash_delta_p = 1.0
 # Use the same Condon dipole and mean photon occupation throughout the retained optical band.
 dipole_debye = 10.0
 photon_occupation = 3.8e-3

@@ -1,5 +1,4 @@
-# Build the common molecular basis and propagate both preparations with the phonon and optical
-# generators below.
+# FC uses phonons alone. Under irradiation the optical generator acts alongside the phonons.
 using MashBR: TwoStateTwoMode, Bath, Launch
 using MashBR.Readout: ci_vectors, ci_kernel
 using .TwoStateTwoMode, MashBR.Settings, .Bath, .Launch
@@ -171,11 +170,11 @@ function _allocate_quantum_output(basis::VibronicBasis, schedule::TimeSchedule, 
     )
 end
 
-function _record_quantum_matrix!(output, rho, frame)
+function _record_quantum_matrix!(output, rho, frame, launch)
     snapshot = output.wigner_frames[frame]
     if !isnothing(snapshot)
-        # Figure 7 uses the full PSBR and SBR states, including the optical ground state.
-        output.wigner_kernel[:,:,snapshot] = ci_kernel(output.sheets,rho)
+        # Figures 4 and 7 use the full state. Figure 7 retains the optical ground state.
+        output.wigner_kernel[:,:,snapshot] = ci_kernel(output.sheets,rho; launch)
     end
     output.re===nothing && return
     frame = output.operator_frames[frame]
@@ -304,7 +303,7 @@ function _run_fc_sbr(config, basis, factors, schedule)
             p,
         )
         _record_quantum_coordinate!(output, basis, rho, index)
-        _record_quantum_matrix!(output, rho, index)
+        _record_quantum_matrix!(output, rho, index, launch)
     end
     return output
 end
@@ -320,7 +319,7 @@ function _run_fc_br(config, basis, factors, schedule)
     lookup = schedule.step_to_frame
     callback = function (index, step, rho)
         _record_quantum_coordinate!(output, basis, rho, index)
-        _record_quantum_matrix!(output, rho, index)
+        _record_quantum_matrix!(output, rho, index, launch)
     end
     LawsonDriver.propagate_density_matrix_lawson!(
         copy(launch.rho),
@@ -342,7 +341,6 @@ function run_fc_quantum(
     method::Symbol = :br;
     output_root::AbstractString = joinpath(PACKAGE_ROOT, "output"),
 )
-    method == :psbr && (method = :br)
     method in (:br, :sbr) || throw(ArgumentError("Unknown FC method: $method"))
     paths = ensure_run_directories(run_paths(output_root))
     destination = joinpath(paths.raw_dir, "fc_$(method).npz")
@@ -361,8 +359,8 @@ function run_fc_quantum(
     return destination
 end
 
-# Keep the full illuminated state for Figure 7. Subtract the stationary optical ground for the Figure
-# 6 maps and normalise the excited block for its yield.
+# Figure 6 shows the change from the stationary ground density and conditions the yield
+# on excitation. Figure 7 retains the ground contribution.
 function _record_ground_quantum!(
     output,
     response,
@@ -400,8 +398,7 @@ end
 function _run_ground_sbr(config, basis, factors, radiative, schedule)
     ground_index = config.radiation.ground_index
     launch = ground_initial_density(basis, ground_index)
-    # Project the stationary optical ground onto the coordinate grid once for every response
-    # subtraction.
+    # Compute the stationary ground density once and subtract it at each saved time.
     ground_density = reconstruct_sheet_density(basis, Diagonal(launch.p))
     output = _allocate_quantum_output(basis, schedule, config, "rad")
     response = _allocate_quantum_fields(basis, schedule)
@@ -421,8 +418,7 @@ function _run_ground_sbr(config, basis, factors, radiative, schedule)
     )
     for index in eachindex(requested)
         p = saved[index]
-        # Use the population diagonal for spatial readout and materialise a dense operator only for
-        # the saved comparison history.
+        # A diagonal state suffices for the spatial maps, Wigner slice and operator history.
         rho = Diagonal(p)
         _record_ground_quantum!(
             output,
@@ -435,7 +431,7 @@ function _run_ground_sbr(config, basis, factors, radiative, schedule)
             index,
             ground_index,
         )
-        _record_quantum_matrix!(output, rho, index)
+        _record_quantum_matrix!(output, rho, index, launch)
     end
     return output, response, conditional
 end
@@ -471,7 +467,7 @@ function _run_ground_psbr(config, basis, factors, radiative, schedule)
             index,
             ground_index,
         )
-        _record_quantum_matrix!(output, rho, index)
+        _record_quantum_matrix!(output, rho, index, launch)
     end
     LawsonDriver.propagate_density_matrix_lawson!(
         copy(launch.rho),
@@ -486,7 +482,7 @@ function _run_ground_psbr(config, basis, factors, radiative, schedule)
 end
 
 """
-Run one incoherent-radiation BR calculation (:sbr or :psbr) and write
+Propagate under incoherent radiation with SBR or PSBR and write
 rad_<method>.npz. Both methods share the Einstein rates.
 PSBR uses collective source terms and SBR independent transition channels.
 Phonons are restricted to the excited manifold. Return the saved output path.

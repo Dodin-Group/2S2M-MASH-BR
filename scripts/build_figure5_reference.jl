@@ -85,7 +85,7 @@ function build_figure5_reference()
     path = joinpath(BASE, "readout/data/figure5_reference.npz")
     temporary = path * ".tmp.npz"
     npzwrite(temporary, payload)
-    result = compute_figure3_operators(temporary)
+    result = compute_figure5_operators(temporary)
 
     # Use the production factors only to check the independently calculated phonon action.
     Bplus = Bath.build_Bplus_matrices(basis.energies, phonons)
