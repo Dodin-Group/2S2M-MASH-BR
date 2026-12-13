@@ -27,8 +27,8 @@ julia --project=plotters -e 'using Pkg; Pkg.instantiate()'
 ## Requirements and Runtime
 
 The reference run used an 8-core M2 Mac with 24 GB RAM and `--threads 8`,
-took about 42 minutes and retained 7.25 GiB on disk.
-Allow about **49 GiB of free disk** for a fresh full paper run.
+took about 41 min 25 s and retained 7.24 GiB on disk.
+Allow about **50 GiB of free disk** for a fresh full paper run.
 
 Use `--dry-run` to see dependencies and a disk estimate for your selection. The full
 calculation shares the DVR basis, quantum propagations and MASH trajectories
