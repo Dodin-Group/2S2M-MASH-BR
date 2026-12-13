@@ -46,7 +46,7 @@ TwoStateTwoMode.jl
   |      `--> 856-state basis
   |             |
   |         bath.jl + launch.jl
-  |             `-----------------------> SBR / PSBR ----+
+  |             `-----------------------> BR ------------+
   |                                                      |
   `--> Forces                                            |
          |                                               |
