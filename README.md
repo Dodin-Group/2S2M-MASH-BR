@@ -6,10 +6,6 @@ Code for comparing coordinate space wavepacket dynamics for the two-state, two-m
 
 All numerical calculations in Julia, figures use CairoMakie and matplotlib.
 
-## Data
-
-The numerical data for Figures 2–8 are available on [Zenodo](https://doi.org/10.5281/zenodo.25187582).
-
 ## Installation
 
 Requires Julia 1.12, Python 3.10-3.12, and LaTeX with `dvipng` for figure labels. Figures 4 and 7 also use Poppler’s `pdftoppm`.
@@ -84,6 +80,10 @@ julia --project=. run.jl
 
 On macOS, `./run.command` keeps the computer awake for the run. PDFs and PNGs named `fig2` through `fig8` are saved in `output/paper/figures/`.
 Completed calculations are reused when their inputs match. Add `--fresh` to rerun.
+
+## Data
+
+Paper data for Figures 2–8 are available on [Zenodo](https://doi.org/10.5281/zenodo.25187582).
 
 ## Individual Figures
 
