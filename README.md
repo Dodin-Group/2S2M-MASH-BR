@@ -4,7 +4,7 @@ Code for comparing coordinate space wavepacket dynamics for the two-state, two-m
 
 **Nonclassicality and noise-induced coherences in Coordinate-Resolved Vibronic Motion**
 
-All numerical calculations in Julia, figures use CairoMakie and matplotlib
+All numerical calculations in Julia, figures use CairoMakie and matplotlib.
 
 ## Data
 
