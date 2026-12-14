@@ -72,7 +72,7 @@ Tuning-mode Wigner plots --> wigner_slice.jl -------------> Figures 4 and 7
 MASH propagation does not use the DVR basis. Figure 5 is independent of the
 dynamics and uses bundled operator primitives.
 
-## Reproduce the Paper
+## Reproducing Paper Figures
 
 ```sh
 julia --project=. run.jl
