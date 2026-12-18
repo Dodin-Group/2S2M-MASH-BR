@@ -7,7 +7,7 @@ The 1 fs factor scales increments and is not a propagated snapshot time.
 
 from pathlib import Path
 import os
-from display import NEUTRAL, coordinate_extent, latex_style
+from display import NEUTRAL, STATE_MAXIMA, coordinate_extent, latex_style
 
 import matplotlib as mpl
 
@@ -43,7 +43,6 @@ def main():
         coordinate_display = payload["coordinate_display"]
         x, phi_deg = payload["x"], payload["phi_deg"]
         nstates = int(payload["nstates"][0])
-    panel_density_limits = np.ones((5, 2))
 
     titles = (
         r"$\left|\rho_{\mathrm{FC}}\right|$",
@@ -63,15 +62,12 @@ def main():
     # radiation by dt*max(r_i) and the difference by one. The optical ground saturates. The lower
     # panels show coordinate diagonals after subtraction and transformation, with each sheet scaled to
     # its maximum.
-    FIGURE_PANEL_ZERO = np.asarray((*NEUTRAL, 1.0))
-    S0_ZERO = FIGURE_PANEL_ZERO
-    S0_MAX = np.asarray((0.780, 0.050, 0.050, 1.0))
-    S1_ZERO = FIGURE_PANEL_ZERO
-    S1_MAX = np.asarray((0.150, 0.250, 0.900, 1.0))
+    def sequential_state_cmap(state):
+        colours = np.linspace((*NEUTRAL, 1.0), (*STATE_MAXIMA[state], 1.0), 512)
+        return ListedColormap(colours, name=f"sheet_{state}")
 
     latex_style(
         {
-            "text.usetex": True,
             "font.family": "serif",
             "font.serif": ["Computer Modern Roman", "CMU Serif", "DejaVu Serif"],
             "mathtext.fontset": "cm",
@@ -90,23 +86,8 @@ def main():
     matrix_cmap = plt.get_cmap("plasma").copy()
     matrix_cmap.set_bad(NEUTRAL)
 
-    # Exact zeros in the diagonal SBR source use cream. The dense comparison operators share a clipped
-    # lower colour limit.
-    secular_matrix_columns = {3}
-
-    def sequential_state_cmap(state):
-        pale_zero, positive_max = (
-            (S0_ZERO, S0_MAX)
-            if state == 0
-            else (S1_ZERO, S1_MAX)
-        )
-        colours = np.linspace(pale_zero, positive_max, 512)
-        name = (
-            "sequential_s0_cream_to_red"
-            if state == 0
-            else "sequential_s1_cream_to_blue"
-        )
-        return ListedColormap(colours, name=name)
+    matrix_norm = LogNorm(vmin=matrix_min, vmax=matrix_max)
+    sbr_column = 3  # Only the diagonal SBR source displays exact zeros in cream.
 
     fig = plt.figure(figsize=(11.4, 4.85), constrained_layout=False)
     outer = fig.add_gridspec(
@@ -151,16 +132,14 @@ def main():
         clipped_matrix = np.clip(matrix, matrix_min, matrix_max)
         displayed_matrix = (
             np.ma.masked_where(matrix == 0.0, clipped_matrix)
-            if column in secular_matrix_columns
+            if column == sbr_column
             else clipped_matrix
         )
-        matrix_norm = LogNorm(vmin=matrix_min, vmax=matrix_max)
-        displayed_cmap = matrix_cmap
         axis.imshow(
             displayed_matrix,
             origin="lower",
             extent=(0.5, nstates + 0.5, 0.5, nstates + 0.5),
-            cmap=displayed_cmap,
+            cmap=matrix_cmap,
             norm=matrix_norm,
             interpolation="nearest",
             rasterized=True,
@@ -176,30 +155,19 @@ def main():
         axis.set_xticks(())
         axis.set_yticks(())
 
-    matrix_colorbars = (
-        (
-            fig.colorbar(
-                mpl.cm.ScalarMappable(
-                    norm=LogNorm(vmin=matrix_min, vmax=matrix_max),
-                    cmap=matrix_cmap,
-                ),
-                cax=left_magnitude_axis,
-            ),
-            "",
-        ),
+    matrix_bar = fig.colorbar(
+        mpl.cm.ScalarMappable(norm=matrix_norm, cmap=matrix_cmap), cax=left_magnitude_axis
     )
-    for colorbar, label in matrix_colorbars:
-        colorbar.set_ticks((1.0e-16, 1.0e-12, 1.0e-8, 1.0e-4, 1.0e-1))
-        colorbar.ax.tick_params(labelsize=11.25 * FIGURE6_FONT_SCALE)
-        colorbar.set_label(label, fontsize=11.0 * FIGURE6_FONT_SCALE)
-    matrix_colorbars[0][0].ax.yaxis.set_ticks_position("left")
-    matrix_colorbars[0][0].ax.yaxis.set_label_position("left")
+    matrix_bar.set_ticks((1.0e-16, 1.0e-12, 1.0e-8, 1.0e-4, 1.0e-1))
+    matrix_bar.ax.tick_params(labelsize=11.25 * FIGURE6_FONT_SCALE)
+    matrix_bar.ax.yaxis.set_ticks_position("left")
+    matrix_bar.ax.yaxis.set_label_position("left")
 
     extent = coordinate_extent(x, phi_deg)
 
-    def format_coordinate_pair(column, axis_s1, axis_s0, *, show_xlabel):
+    def format_coordinate_pair(column, axis_s1, axis_s0):
         axis_s1.tick_params(labelbottom=False)
-        axis_s0.set_xlabel(r"$\phi$ (deg)" if show_xlabel else "")
+        axis_s0.set_xlabel(r"$\phi$ (deg)")
         for axis in (axis_s1, axis_s0):
             axis.set_xticks((-50, 50, 150, 250))
             axis.tick_params(
@@ -228,69 +196,39 @@ def main():
             axis_s1.set_yticks(())
             axis_s0.set_yticks(())
         if column == 0:
-            axis_s1.text(
-                *STATE_LABEL_POSITION,
-                r"$S_1$",
-                transform=axis_s1.transAxes,
-                ha="left",
-                va="top",
-            )
-            axis_s0.text(
-                *STATE_LABEL_POSITION,
-                r"$S_0$",
-                transform=axis_s0.transAxes,
-                ha="left",
-                va="top",
-            )
+            for state, axis in ((1, axis_s1), (0, axis_s0)):
+                axis.text(
+                    *STATE_LABEL_POSITION, rf"$S_{state}$", transform=axis.transAxes,
+                    ha="left", va="top",
+                )
 
+    panel_norm = Normalize(vmin=0.0, vmax=1.0, clip=True)
+    sheet_cmaps = [sequential_state_cmap(state) for state in (0, 1)]
     for column, (axis_s1, axis_s0) in enumerate(sector_axes):
         for state, axis in ((1, axis_s1), (0, axis_s0)):
-            limit = panel_density_limits[column, state]
-            panel_cmap = sequential_state_cmap(state)
-            panel_norm = Normalize(vmin=0.0, vmax=limit, clip=True)
             axis.imshow(
                 coordinate_display[column, state],
                 origin="lower",
                 extent=extent,
                 aspect="auto",
-                cmap=panel_cmap,
+                cmap=sheet_cmaps[state],
                 norm=panel_norm,
                 interpolation="bilinear",
                 rasterized=True,
             )
             axis.set_xlim(phi_deg[0], phi_deg[-1])
             axis.set_ylim(x[0], x[-1])
-        format_coordinate_pair(column, axis_s1, axis_s0, show_xlabel=True)
+        format_coordinate_pair(column, axis_s1, axis_s0)
 
-    left_sector_mappables = {
-        state: mpl.cm.ScalarMappable(
-            norm=Normalize(vmin=0.0, vmax=1.0, clip=True),
-            cmap=sequential_state_cmap(state),
-        )
-        for state in (0, 1)
-    }
-    sector_colorbars = (
-        (
-            fig.colorbar(left_sector_mappables[1], cax=left_s1_axis),
-            r"$S_1$",
-            1.0,
-        ),
-        (
-            fig.colorbar(left_sector_mappables[0], cax=left_s0_axis),
-            r"$S_0$",
-            1.0,
-        ),
-    )
-    for colorbar, label, limit in sector_colorbars:
-        colorbar.set_ticks((0.0, 0.5 * limit, limit))
-        colorbar.ax.tick_params(labelsize=11.25 * FIGURE6_FONT_SCALE)
-        colorbar.ax.yaxis.set_major_formatter(
-            FuncFormatter(lambda value, _: f"{value:g}")
-        )
-        colorbar.ax.yaxis.get_offset_text().set_visible(False)
-    for colorbar, _, _ in sector_colorbars:
-        colorbar.ax.yaxis.set_ticks_position("left")
-        colorbar.ax.yaxis.set_label_position("left")
+    for state, axis in ((1, left_s1_axis), (0, left_s0_axis)):
+        mapper = mpl.cm.ScalarMappable(norm=panel_norm, cmap=sheet_cmaps[state])
+        colorbar = fig.colorbar(mapper, cax=axis)
+        colorbar.set_ticks((0.0, 0.5, 1.0))
+        axis.tick_params(labelsize=11.25 * FIGURE6_FONT_SCALE)
+        axis.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
+        axis.yaxis.get_offset_text().set_visible(False)
+        axis.yaxis.set_ticks_position("left")
+        axis.yaxis.set_label_position("left")
     fig.canvas.draw()
     matrix_position = matrix_axes[0].get_position()
 
@@ -340,11 +278,10 @@ def main():
             state_colorbar_height,
         )
     )
-    for colorbar_axis in (left_magnitude_axis,):
-        position = colorbar_axis.get_position()
-        colorbar_axis.set_position(
-            (position.x0, matrix_position.y0, position.width, matrix_position.height)
-        )
+    position = left_magnitude_axis.get_position()
+    left_magnitude_axis.set_position(
+        (position.x0, matrix_position.y0, position.width, matrix_position.height)
+    )
 
     # Align all bar widths and leave a 0.164-inch outer gutter at the standalone figure size.
     reference_colorbar_position = left_magnitude_axis.get_position()

@@ -5,26 +5,9 @@ function figure6!(p)
         "render_fig6_data",
         julia(p, "scripts/readout.jl", "operator-action"),
         [data(p, "paper/figures/figure6_plot_data.npz")];
-        sources = [
-            "readout/OperatorAction.jl",
-            "readout/Readout.jl",
-            "TwoStateTwoMode.jl",
-            "bath.jl",
-            "readout/data/figure6_reference.npz",
-            "scripts/readout.jl",
-        ],
+        extra_source = "readout/data/figure6_reference.npz",
     )
-    stage!(
-        p,
-        "render_fig6",
-        python("plotters/plot_figure6.py"),
-        [
-            data(p, "paper/figures/fig6.$ext") for
-            ext in ("pdf", "png")
-        ];
-        dependencies = ["render_fig6_data"],
-        sources = ["plotters/plot_figure6.py"],
-    )
+    render_figure!(p, 6)
 end
 
 if abspath(PROGRAM_FILE) == (@__FILE__) && (@__MODULE__) === Main

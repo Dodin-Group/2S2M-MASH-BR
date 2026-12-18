@@ -5,7 +5,7 @@ export load_settings, saved_times
 
 settings_path() = get(ENV, "MASH_BR_SETTINGS", joinpath(@__DIR__, "settings.toml"))
 
-"""Stored times include an endpoint even when it is not a multiple of the cadence."""
+"""Include the final time even when it falls between regular output times."""
 saved_times(finish, spacing; snapshots = Float64[]) =
     sort!(unique!(vcat(collect(0:spacing:finish), finish, snapshots)))
 
@@ -14,7 +14,6 @@ saved_times(finish, spacing; snapshots = Float64[]) =
 
 const HBAR_EV_FS = 0.6582119569        # Sets the conversion between eV-based propagation time and fs.
 const KB_EV_K = 8.617333262e-5         # Converts bath temperature to thermal energy in eV.
-
 
 const HBAR_EV_S = 6.582119569e-16
 const HBAR_J_S = 1.054571817e-34
@@ -113,21 +112,11 @@ end
 
 """Validate every section before a costly stage can start, then construct typed settings."""
 function config_from_dict(raw::AbstractDict)
-    sections = ("model", "grid", "basis", "phonon", "radiation", "dynamics", "run", "figures")
-    types = (
-        ModelParameters,
-        GridParameters,
-        BasisParameters,
-        PhononParameters,
-        RadiationParameters,
-        DynamicsParameters,
-        RunParameters,
-        FigureParameters,
-    )
+    sections = string.(fieldnames(StudyConfig))
     # Reject a misspelled parameter instead of silently using a different physical model.
     Set(keys(raw)) == Set(sections) ||
         error("Settings must contain exactly: $(join(sections, ", "))")
-    values = map(sections, types) do key, T
+    values = map(sections, fieldtypes(StudyConfig)) do key, T
         fields = string.(fieldnames(T))
         Set(keys(raw[key])) == Set(fields) ||
             error("Settings [$key] must contain exactly: $(join(fields, ", "))")
@@ -147,9 +136,6 @@ function load_settings(path::AbstractString = settings_path())
     )
 end
 
-# Integrate with the specified physical timestep and save on a separate cadence. Snapshot times and
-# the endpoint must lie on integration steps.
-
 """
 One propagation schedule: native (hbar/eV) and fs time steps, total step
 count, sorted saved step numbers, their times in fs, and a step -> frame
@@ -165,8 +151,8 @@ struct TimeSchedule
 end
 
 """
-Schedule for one preparation: end_fs / time_step_fs steps, saved at multiples
-of frame_spacing_fs plus the final time even if it is off the regular cadence.
+Save at multiples of frame_spacing_fs, at the requested snapshots and at end_fs.
+All saved times must coincide with integration steps.
 """
 function time_schedule(
     end_fs::Real,
@@ -182,7 +168,7 @@ function time_schedule(
     isfinite(frame_spacing_fs) &&
     frame_spacing_fs > 0 &&
     isfinite(end_fs) &&
-    end_fs >= 0 || error("Invalid propagation interval or saved cadence")
+    end_fs >= 0 || error("Invalid propagation interval or output spacing")
     all(t -> isfinite(t) && 0 <= t <= end_fs, snapshots) ||
         error("Snapshot outside propagation interval")
     dt_native = dt_fs / HBAR_EV_FS

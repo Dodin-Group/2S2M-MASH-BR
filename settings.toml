@@ -1,5 +1,5 @@
-# Paper inputs use eV, fs and radians. The fixed operator-action primitives use the stated model and
-# grid; times, trajectories and saved cadence can be varied separately.
+# Paper inputs use eV, fs and radians. Figure 6 uses fixed vibronic projections
+# for this model and grid. Times and trajectory counts can be varied independently.
 [run]
 # Form at least two complete 2000-trajectory batches to estimate sampling uncertainty.
 trajectories = 10000000

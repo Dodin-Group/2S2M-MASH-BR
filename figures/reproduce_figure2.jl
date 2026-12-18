@@ -8,17 +8,8 @@ function figure2!(p)
         julia(p, "scripts/run_quantum.jl", "eigenstructure"),
         [data(p, "paper/derived/figure2_plot_data.npz")];
         dependencies = ["structure"],
-        sources = ["scripts/run_quantum.jl", "TwoStateTwoMode.jl"],
     )
-    command = `$(Base.julia_cmd()) --project=$(joinpath(BASE,"plotters")) --threads=$(p.settings["run"]["threads"]) plotters/plot_figure2.jl`
-    stage!(
-        p,
-        "render_fig2",
-        command,
-        [data(p, "paper/figures/fig2.$ext") for ext in ("pdf", "png")];
-        dependencies = ["render_fig2_data"],
-        sources = ["plotters/plot_figure2.jl"],
-    )
+    render_figure!(p, 2)
 end
 
 if abspath(PROGRAM_FILE) == (@__FILE__) && (@__MODULE__) === Main

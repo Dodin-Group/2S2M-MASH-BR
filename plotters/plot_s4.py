@@ -3,18 +3,10 @@
 from pathlib import Path
 import argparse
 
-from dynamics import plot_density_axis, setup_style
-from display import (
-    PositivePowerNorm,
-    SignedPowerNorm,
-    SIGNED_CMAP,
-    positive_state_cmap,
-    coordinate_limits,
-)
+from dynamics import density_colorbar, plot_density_axis, setup_style
+from display import coordinate_limits
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.cm import ScalarMappable
-from matplotlib.ticker import FuncFormatter
 
 # Use the six separately propagated 3 ps endpoints. The middle column is full phonon BR for FC and
 # partial-secular radiation with full phonon BR for illumination.
@@ -28,61 +20,8 @@ RADIATION_LIMITS = (5.97218540406075e-6, 1.7959692888629726e-7)
 def add_colourbars(fig, row_bottom, row_top, limits, signed, show_labels):
     for state, x_position in ((1, 0.858), (0, 0.918)):
         axis = fig.add_axes([x_position, row_bottom, 0.0125, row_top - row_bottom])
-        norm = (
-            SignedPowerNorm(limits[state])
-            if signed
-            else PositivePowerNorm(limits[state])
-        )
-        cmap = SIGNED_CMAP if signed else positive_state_cmap(state)
-        ticks = (
-            [
-                -limits[state],
-                -0.5 * limits[state],
-                0.0,
-                0.5 * limits[state],
-                limits[state],
-            ]
-            if signed
-            else [0.0, 0.5 * limits[state], limits[state]]
-        )
-        colourbar = fig.colorbar(
-            ScalarMappable(norm=norm, cmap=cmap), cax=axis, extend="both"
-        )
-        colourbar.set_ticks(ticks)
-        exponent = int(np.floor(np.log10(limits[state])))
-        scale = 10.0**exponent
-        colourbar.ax.yaxis.set_major_formatter(
-            FuncFormatter(
-                lambda value, _position, scale=scale: (
-                    "0" if abs(value) < 1.0e-18 else f"{value / scale:.1f}"
-                )
-            )
-        )
-        colourbar.ax.tick_params(labelsize=16.0, pad=3.0)
-        colourbar.ax.yaxis.get_offset_text().set_visible(False)
-        tip_y = float(np.max(colourbar.outline.get_path().vertices[:, 1]))
-        axis.annotate(
-            r"$\times$",
-            xy=(0.5, tip_y),
-            xycoords="axes fraction",
-            xytext=(0.0, 5.0),
-            textcoords="offset points",
-            ha="center",
-            va="bottom",
-            fontsize=18.0,
-            annotation_clip=False,
-        )
-        axis.annotate(
-            rf"$10^{{{exponent}}}$",
-            xy=(0.5, tip_y),
-            xycoords="axes fraction",
-            xytext=(5.5, 5.0),
-            textcoords="offset points",
-            ha="left",
-            va="bottom",
-            fontsize=18.0,
-            annotation_clip=False,
-        )
+        bar = density_colorbar(fig, axis, limits[state], state, signed)
+        bar.ax.tick_params(labelsize=16.0, pad=3.0)
         if show_labels:
             position = axis.get_position()
             fig.text(

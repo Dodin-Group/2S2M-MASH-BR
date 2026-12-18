@@ -1,22 +1,21 @@
 """Figures 5 and 9. Integer torsional momenta at x = 0 on a common signed scale."""
-import os
-import subprocess
 import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
 from matplotlib.cm import ScalarMappable
-from wigner import plt, setup_style, SignedPowerNorm, coordinate_extent, palette
+from display import SignedPowerNorm, coordinate_extent
+from dynamics import plt, setup_style
+from wigner import figure_directory, palette, save_wigner_page
 
 
 def render(kind):
-    run = Path(os.getenv("MASH_BR_RUN_ROOT", Path(__file__).resolve().parents[1]))
-    out = Path(os.getenv("FIGURE_OUTPUT_DIR", run / "output/paper/figures"))
+    out = figure_directory()
     with np.load(out / f"{kind}_torsion.npz") as data:
         p, phi, times, field = [data[key] for key in ("p_phi", "phi_deg", "times_fs", "wigner")]
     names = ("MASH", "BR" if kind == "fc" else "PSBR", "SBR")
-    stem = "fig5" if kind == "fc" else "fig9"
+    stem = out / ("fig5" if kind == "fc" else "fig9")
     cmap = palette(torsion=True)
     limit = 0.05  # All panels in Figures 5 and 9 share limits of ±0.05 and a #FEFCF7 zero.
     norm = SignedPowerNorm(limit)
@@ -75,7 +74,7 @@ def render(kind):
                  fontsize=7.45, ha="center", va="center")
         fig.savefig(d/"bar.pdf", dpi=650, facecolor="white")
         plt.close(fig)
-        # Scale only the panel group. Keep the original colour bar at its print size.
+        # Scale the panels to leave 27 bp for the colour bar at its print size.
         (d/'print.tex').write_text(r'''
 \pdfoutput=1 \pdfhorigin=0pt \pdfvorigin=0pt
 \pdfinfo{/Title (Torsional Wigner distributions at x = 0)}
@@ -86,11 +85,7 @@ def render(kind):
 \pdfpagewidth=\wd1 \pdfpageheight=\ht1
 \shipout\box1 \end
 '''.replace('WIDTH',str(width_mm)))
-        subprocess.run(["pdftex", "-interaction=batchmode", "-halt-on-error", "print.tex"],
-                       cwd=d, check=True, stdout=subprocess.DEVNULL)
-        (d/"print.pdf").replace(out/f"{stem}.pdf")
-    subprocess.run(["pdftoppm", "-png", "-singlefile", "-r", "600", str(out/f"{stem}.pdf"),
-                    str(out/stem)], check=True)
+        save_wigner_page(d / "print.tex", stem, 600)
 
 
 if __name__ == "__main__":

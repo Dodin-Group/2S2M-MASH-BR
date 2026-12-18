@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
 from dynamics import plt, setup_style
-from display import SIGNED_CMAP, SignedPowerNorm, coordinate_extent
+from display import NEUTRAL, SignedPowerNorm, coordinate_extent
 
 
 def panel_limit(field):
@@ -25,7 +25,7 @@ def panel_limit(field):
 def palette(torsion=False):
     colors = np.loadtxt(Path(__file__).with_name("wigner_palette.csv"), delimiter=",")
     mid = len(colors) // 2
-    cream = np.asarray(SIGNED_CMAP(.5, bytes=True)[:3])
+    cream = np.rint(255 * np.asarray(NEUTRAL))
     if torsion:
         colors[mid-24:mid+1] = np.linspace(colors[mid-24], cream, 25)
         colors[mid:mid+25] = np.linspace(cream, colors[mid+24], 25)
@@ -35,6 +35,22 @@ def palette(torsion=False):
     taper = (1 + np.cos(np.pi * np.minimum(distance, 1))) / 2
     colors = np.clip(colors + taper[:, None] * (cream - colors[mid]), 0, 255)
     return LinearSegmentedColormap.from_list("wigner", colors / 255, N=4097)
+
+
+def figure_directory():
+    root = Path(os.getenv("MASH_BR_RUN_ROOT", Path(__file__).resolve().parents[1]))
+    return Path(os.getenv("FIGURE_OUTPUT_DIR", root / "output/paper/figures"))
+
+
+def save_wigner_page(tex, stem, dpi):
+    """Typeset the 150 mm page, then rasterise that same PDF for the PNG."""
+    subprocess.run(
+        ["pdftex", "-interaction=batchmode", "-halt-on-error", tex.name],
+        cwd=tex.parent, check=True, stdout=subprocess.DEVNULL,
+    )
+    pdf = stem.with_suffix(".pdf")
+    tex.with_suffix(".pdf").replace(pdf)
+    subprocess.run(["pdftoppm", "-r", str(dpi), "-singlefile", "-png", str(pdf), str(stem)], check=True)
 
 
 def render(preparation, times, x_grid, px_grid, fields, stem):
@@ -120,23 +136,18 @@ def render(preparation, times, x_grid, px_grid, fields, stem):
 \pdfpagewidth=\wd0 \pdfpageheight=\ht0
 \shipout\box0 \end
 ''')
-            subprocess.run(['pdftex', '-interaction=batchmode', '-halt-on-error', 'final.tex'],
-                           cwd=temp, check=True, stdout=subprocess.DEVNULL)
-            (temp / 'final.pdf').replace(stem.with_suffix('.pdf'))
-        subprocess.run(['pdftoppm', '-r', '350', '-singlefile', '-png',
-                        str(stem.with_suffix('.pdf')), str(stem)], check=True)
+            save_wigner_page(temp / "final.tex", stem, 350)
         plt.close(fig)
 
 
 def main(kind):
-    run = Path(os.getenv("MASH_BR_RUN_ROOT", Path(__file__).resolve().parents[1])) / "output"
-    out = Path(os.getenv("FIGURE_OUTPUT_DIR", run/"paper/figures"))
-    with np.load(out/f"{kind}_wigner.npz", allow_pickle=False) as data:
+    out = figure_directory()
+    with np.load(out / f"{kind}_wigner.npz", allow_pickle=False) as data:
         render(kind, data["times_fs"], data["x"], data["px"], data["wigner"],
-               out/("fig4" if kind == "fc" else "fig8"))
+               out / ("fig4" if kind == "fc" else "fig8"))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("preparation",choices=("fc","rad"))
+    parser.add_argument("preparation", choices=("fc", "rad"))
     main(parser.parse_args().preparation)

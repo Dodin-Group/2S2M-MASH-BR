@@ -119,21 +119,14 @@ function prepare_mannouch_density(kind, output)
         "end_time_fs"=>[Float64(contract["end_fs"])],
     )
     raw=joinpath(RUN, "output/paper/raw")
+    density_key = kind == "fc" ? "rho_2d" : "rho_2d_radiative_response"
     for method in Readout.quantum_methods(kind)
-        quantum_data=npzread(
+        quantum_data = npzread(
             joinpath(raw, "$(kind)_$(method).npz"),
-            [
-                "time_step_fs",
-                "times_fs",
-                "x_grid",
-                "phi_grid",
-                "quantum_yield",
-                kind=="fc" ? "rho_2d" : "rho_2d_radiative_response",
-            ],
+            ["times_fs", "quantum_yield", density_key],
         )
-
-        times=vec(quantum_data["times_fs"])
-        rho=quantum_data[kind=="fc" ? "rho_2d" : "rho_2d_radiative_response"]
+        times = vec(quantum_data["times_fs"])
+        rho = quantum_data[density_key]
         # Read the requested quantum and MASH times exactly; interpolation would compare different
         # propagation histories.
         all(t -> t in times, snapshots) ||

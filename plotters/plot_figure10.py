@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Render FC/radiation superfidelity-derived distances already computed in Julia."""
 
-from __future__ import annotations
-
 import argparse
 from pathlib import Path
 from display import latex_style
@@ -114,26 +112,14 @@ def render(
     )
 
     axes[0].set_ylabel(r"$C'(\widetilde{\rho}_A,\widetilde{\rho}_B)$")
-    axes[0].text(
-        -0.125,
-        1.04,
-        "a)",
-        transform=axes[0].transAxes,
-        va="bottom",
-        fontsize=12.89,
-    )
-    axes[1].text(
-        -0.075,
-        1.04,
-        "b)",
-        transform=axes[1].transAxes,
-        va="bottom",
-        fontsize=12.89,
-    )
-    for axis in axes:
+    for axis, label, x, side, anchor in (
+        (axes[0], "a)", -0.125, "upper left", 0.06),
+        (axes[1], "b)", -0.075, "upper right", 0.94),
+    ):
+        axis.text(x, 1.04, label, transform=axis.transAxes, va="bottom", fontsize=12.89)
         axis.legend(
-            loc="upper left" if axis is axes[0] else "upper right",
-            bbox_to_anchor=(0.06 if axis is axes[0] else 0.94, 0.94),
+            loc=side,
+            bbox_to_anchor=(anchor, 0.94),
             fontsize=8.12,
             frameon=True,
             fancybox=True,

@@ -7,8 +7,6 @@ radiative-response convention. The lower strip contains the method-resolved
 conditioned quantum yield, already calculated from unfiltered data in Julia.
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 import os
 
@@ -61,7 +59,6 @@ COLORBAR_TICK_FONTSIZE = 17.0
 def setup_style() -> None:
     latex_style(
         {
-            "text.usetex": True,
             "text.latex.preamble": r"\usepackage{amsmath}",
             "font.family": "serif",
             "font.serif": ["Computer Modern Roman"],
@@ -99,57 +96,44 @@ def plot_yield_panel(
             zorder=1,
         )
         if snapshot_time > 1.0e-12:
-            if is_fc_panel and nonzero_label_index < 2:
-                # Place the early FC time labels inside their guide intervals on a common baseline.
+            if snapshot_time > 0.82 * end_time_fs:
+                # Keep the endpoint labels clear of the yield legend.
+                label_x = snapshot_time - 0.01 * end_time_fs
+                label_y = 0.91 - 0.18 * (nonzero_label_index % 2)
+                ha, va = "right", "top"
+            elif is_fc_panel and nonzero_label_index < 2:
                 label_x = snapshot_time + label_offset_scale
                 label_y = 0.91
-                label_fontsize = 15.0
-                horizontal_alignment = "left"
-                vertical_alignment = "top"
+                ha, va = "left", "top"
             else:
-                # Offset each time label from its guide, including the final FC snapshot.
                 label_x = snapshot_time + 2.0 * label_offset_scale
                 label_y = 0.055
-                label_fontsize = 15.0
-                horizontal_alignment = "left"
-                vertical_alignment = "bottom"
-            if snapshot_time > 0.82 * end_time_fs:
-                label_x = snapshot_time - 0.01 * end_time_fs
-                horizontal_alignment = "right"
-                # Keep the endpoint labels clear of the yield legend.
-                label_y = 0.91 - 0.18 * (nonzero_label_index % 2)
-                vertical_alignment = "top"
+                ha, va = "left", "bottom"
             axis.text(
                 label_x,
                 label_y,
                 rf"$\boldsymbol{{t={snapshot_label}\,\mathrm{{fs}}}}$",
                 transform=axis.get_xaxis_transform(),
                 rotation=0,
-                ha=horizontal_alignment,
-                va=vertical_alignment,
+                ha=ha,
+                va=va,
                 color="0.20",
-                fontsize=label_fontsize,
+                fontsize=15.0,
                 fontweight="bold",
                 zorder=2,
             )
             nonzero_label_index += 1
-    for method in curves:
-        time, values = curves[method]
-        style = METHOD_STYLES[method]
-        axis.plot(
-            time,
-            values,
+    handles = []
+    for method, (time, values) in curves.items():
+        style = dict(
+            METHOD_STYLES[method],
             color="0.12",
-            linestyle=style["linestyle"],
-            linewidth=style["linewidth"],
-            marker=style["marker"],
-            markevery=max(1, len(time) // 28),
-            markersize=4.0,
-            markerfacecolor="white" if method not in ("BR", "PSBR") else "none",
+            markerfacecolor="none" if method in ("BR", "PSBR") else "white",
             markeredgewidth=0.9,
             label=method,
-            zorder=3,
         )
+        axis.plot(time, values, **style, markevery=max(1, len(time) // 28), markersize=4.0, zorder=3)
+        handles.append(Line2D([0], [0], **style, markersize=5.0))
     axis.set_xlim(0.0, end_time_fs)
     axis.set_ylim(0.0, 1.0)
     if end_time_fs in (150.0, 250.0):
@@ -160,21 +144,6 @@ def plot_yield_panel(
     axis.set_xlabel(r"$t$ (fs)")
     axis.set_ylabel("")
     axis.grid(False)
-    handles = [
-        Line2D(
-            [0],
-            [0],
-            color="0.12",
-            marker=METHOD_STYLES[method]["marker"],
-            linestyle=METHOD_STYLES[method]["linestyle"],
-            linewidth=METHOD_STYLES[method]["linewidth"],
-            markersize=5.0,
-            markerfacecolor="white" if method not in ("BR", "PSBR") else "none",
-            markeredgewidth=0.9,
-            label=method,
-        )
-        for method in curves
-    ]
     axis.legend(
         handles=handles,
         loc="lower right",
@@ -248,39 +217,43 @@ def plot_density_axis(
         )
 
 
+def density_colorbar(fig, axis, limit, state, signed, **kwargs):
+    """Draw the sheet scale shared by Figures 3, 7 and S4."""
+    norm = SignedPowerNorm(limit) if signed else PositivePowerNorm(limit)
+    cmap = SIGNED_CMAP if signed else positive_state_cmap(state)
+    bar = fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), cax=axis, extend="both", **kwargs)
+    ticks = [0.0, 0.5 * limit, limit]
+    if signed:
+        ticks = [-limit, -0.5 * limit] + ticks
+    bar.set_ticks(ticks)
+    exponent = int(np.floor(np.log10(limit)))
+    scale = 10.0**exponent
+    bar.ax.yaxis.set_major_formatter(
+        FuncFormatter(lambda value, _: "0" if abs(value) < 1.0e-18 else f"{value / scale:.1f}")
+    )
+    bar.ax.yaxis.get_offset_text().set_visible(False)
+    # Centre the multiplication sign on the tip, followed by the power of ten.
+    tip = float(np.max(bar.outline.get_path().vertices[:, 1]))
+    for text, offset, align in ((r"$\times$", 0.0, "center"), (rf"$10^{{{exponent}}}$", 5.5, "left")):
+        axis.annotate(
+            text, xy=(0.5, tip), xycoords="axes fraction", xytext=(offset, 5.0),
+            textcoords="offset points", ha=align, va="bottom", fontsize=18.0, annotation_clip=False,
+        )
+    return bar
+
+
 def add_colorbars(fig, axes, limits, signed: bool) -> None:
     heatmap_top = axes[("MASH", 0, 1)].get_position().y1
     heatmap_bottom = axes[("SBR", 0, 0)].get_position().y0
-    # Identify each electronic sheet under its own pointed colour bar.
     state_label_y = heatmap_bottom - 0.0175
     for state in (1, 0):
         x_position = COLORBAR_CENTERS[state] - 0.5 * COLORBAR_WIDTH
         color_axis = fig.add_axes(
             [x_position, heatmap_bottom, COLORBAR_WIDTH, heatmap_top - heatmap_bottom]
         )
-        if signed:
-            norm = SignedPowerNorm(limits[state])
-            cmap = SIGNED_CMAP
-            ticks = [
-                -limits[state],
-                -0.5 * limits[state],
-                0.0,
-                0.5 * limits[state],
-                limits[state],
-            ]
-            exponent = int(np.floor(np.log10(limits[state])))
-        else:
-            norm = PositivePowerNorm(limits[state])
-            cmap = positive_state_cmap(state)
-            ticks = [0.0, 0.5 * limits[state], limits[state]]
-            exponent = int(np.floor(np.log10(limits[state])))
-        colorbar = fig.colorbar(
-            ScalarMappable(norm=norm, cmap=cmap),
-            cax=color_axis,
-            extend="both",
-            extendfrac=COLORBAR_EXTENSION_FRACTION,
+        colorbar = density_colorbar(
+            fig, color_axis, limits[state], state, signed, extendfrac=COLORBAR_EXTENSION_FRACTION
         )
-        colorbar.set_ticks(ticks)
         colorbar.outline.set_edgecolor("black")
         colorbar.outline.set_linewidth(COLORBAR_OUTLINE_WIDTH)
         colorbar.ax.tick_params(
@@ -290,39 +263,6 @@ def add_colorbars(fig, axes, limits, signed: bool) -> None:
             labelsize=COLORBAR_TICK_FONTSIZE,
         )
         colorbar.ax.yaxis.set_ticks_position("right")
-        scale = 10.0**exponent
-        colorbar.ax.yaxis.set_major_formatter(
-            FuncFormatter(
-                lambda value, _position, scale=scale: (
-                    "0" if abs(value) < 1.0e-18 else f"{value / scale:.1f}"
-                )
-            )
-        )
-        colorbar.ax.yaxis.get_offset_text().set_visible(False)
-        # Centre the multiplication sign on the tip and set its power of ten to the right.
-        tip_y = float(np.max(colorbar.outline.get_path().vertices[:, 1]))
-        color_axis.annotate(
-            r"$\times$",
-            xy=(0.5, tip_y),
-            xycoords="axes fraction",
-            xytext=(0.0, 5.0),
-            textcoords="offset points",
-            ha="center",
-            va="bottom",
-            fontsize=18.0,
-            annotation_clip=False,
-        )
-        color_axis.annotate(
-            rf"$10^{{{exponent}}}$",
-            xy=(0.5, tip_y),
-            xycoords="axes fraction",
-            xytext=(5.5, 5.0),
-            textcoords="offset points",
-            ha="left",
-            va="bottom",
-            fontsize=18.0,
-            annotation_clip=False,
-        )
         fig.text(
             color_axis.get_position().x0 + 0.5 * color_axis.get_position().width,
             state_label_y,
@@ -370,28 +310,14 @@ def render_figure(
             s0_axis = fig.add_subplot(pair_grid[1, time_index], sharex=s1_axis)
             axes[(method, time_index, 1)] = s1_axis
             axes[(method, time_index, 0)] = s0_axis
-            plot_density_axis(
-                s1_axis,
-                runs[method],
-                runs[method]["rho"][time_index, 1],
-                1,
-                limits[1],
-                signed,
-                False,
-                time_index == 0,
-                time_index == 0,
-            )
-            plot_density_axis(
-                s0_axis,
-                runs[method],
-                runs[method]["rho"][time_index, 0],
-                0,
-                limits[0],
-                signed,
-                method == "SBR",
-                time_index == 0,
-                time_index == 0,
-            )
+            for state, axis in ((1, s1_axis), (0, s0_axis)):
+                plot_density_axis(
+                    axis, runs[method], runs[method]["rho"][time_index, state],
+                    state, limits[state], signed,
+                    show_x=state == 0 and method == "SBR",
+                    show_y=time_index == 0,
+                    show_state=time_index == 0,
+                )
             s1_axis.spines["bottom"].set_linewidth(0.80)
             s0_axis.spines["top"].set_linewidth(0.80)
             s1_axis.tick_params(bottom=False)
@@ -417,13 +343,9 @@ def render_figure(
         / (target_pair_aspect * fig.get_figheight())
     )
     half_height = 0.5 * pair_height
-    original_row_centres = []
-    for method in methods:
-        row_top = axes[(method, 0, 1)].get_position().y1
-        row_bottom = axes[(method, 0, 0)].get_position().y0
-        original_row_centres.append(0.5 * (row_top + row_bottom))
-
-    first_pair_top = original_row_centres[0] + half_height
+    row_top = reference_axis.get_position().y1
+    row_bottom = axes[("MASH", 0, 0)].get_position().y0
+    first_pair_top = 0.5 * (row_top + row_bottom) + half_height
     inter_method_pair_gap = 0.13 * pair_height
     for method_index, method in enumerate(methods):
         row_centre = (
