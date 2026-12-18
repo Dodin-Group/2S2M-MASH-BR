@@ -14,11 +14,11 @@ function ci_vectors(x, phi, vectors, model)
 end
 
 function ci_kernel(sheets, rho; launch=nothing)
-    # Equal torsional angles integrate out the torsional momentum. Sum the two diabatic diagonals to trace out the electrons.
+    # Evaluate both sides at the same fixed coordinate and trace out the two diabatic states.
     trace_rho = real(tr(rho))
-    isfinite(trace_rho) && trace_rho > 0 || error("Cannot normalise the full Wigner state: trace = $trace_rho")
+    isfinite(trace_rho) && trace_rho > 0 || error("Cannot normalise the selected Wigner operator: trace = $trace_rho")
     # Evaluate the pure quantum launch from amplitudes before adding the propagated change.
-    # For MASH, contract the full sampled operator at every time.
+    # For MASH, contract the supplied sampled operator directly at every time.
     delta = isnothing(launch) ? rho : rho - launch.rho
     kernel = sum((v * delta) * v' for v in sheets)
     if !isnothing(launch)
@@ -66,33 +66,42 @@ function tuning_wigner(nodes, kernels, x, px)
     field
 end
 
-"""Prepare the final (x,pₓ,time,method) arrays for Figures 4 and 7 from saved paper kernels."""
-function prepare_wigner_plot(root, kind, out)
+"""Transform saved kernels in MASH, BR/PSBR, SBR order for either Wigner view."""
+function prepare_wigner_plot(root, kind, out; torsion=false)
     kind in ("fc","rad") || error("Unknown preparation: $kind")
     paths = [joinpath(root, "mash", kind, "wigner.npz"),
              quantum_files(joinpath(root, "paper/raw"), kind)...]
-    snapshots = [npzread(path, ["x_grid","wigner_times_fs","wigner_kernel"]) for path in paths]
-    nodes, times = vec(snapshots[1]["x_grid"]), vec(snapshots[1]["wigner_times_fs"])
+    grid, key = torsion ? ("phi_grid","torsion_kernel") : ("x_grid","wigner_kernel")
+    snapshots = [npzread(path, [grid,"wigner_times_fs",key]) for path in paths]
+    nodes, times = vec(snapshots[1][grid]), vec(snapshots[1]["wigner_times_fs"])
     nt, n = length(times), length(nodes)
     nt == 4 && all(>(0),diff(times)) || error("Expected four increasing Wigner snapshot times")
     for d in snapshots
-        vec(d["x_grid"]) == nodes && vec(d["wigner_times_fs"]) == times ||
+        vec(d[grid]) == nodes && vec(d["wigner_times_fs"]) == times ||
             error("The Wigner grids or times disagree across methods")
-        size(d["wigner_kernel"]) == (n,n,nt) || error("Invalid Wigner kernel dimensions")
+        size(d[key]) == (n,n,nt) || error("Invalid Wigner kernel dimensions")
     end
-    # All three methods use the same spatial grid and the full sinc momentum band.
-    qmax, pmax = maximum(abs,nodes), pi/(nodes[2]-nodes[1])
-    x = collect(range(-qmax,qmax; length=281))
-    px = collect(range(-pmax,pmax; length=321))
-    kernels = cat((d["wigner_kernel"] for d in snapshots)...; dims=3)
-    field = reshape(tuning_wigner(nodes,kernels,x,px), length(x), length(px), nt, length(paths))
+    kernels = cat((d[key] for d in snapshots)...; dims=3)
+    if torsion
+        # fc_torsion.npz and rad_torsion.npz store Wigner values in (p_phi, angle, time, method) order.
+        angles, p, field = torsional_wigner(nodes, kernels)
+        axes_data = Dict("phi_deg"=>angles, "p_phi"=>p)
+        name = "torsion"
+    else
+        qmax, pmax = maximum(abs,nodes), pi/(nodes[2]-nodes[1])
+        x = collect(range(-qmax,qmax; length=281))
+        px = collect(range(-pmax,pmax; length=321))
+        field = tuning_wigner(nodes,kernels,x,px)
+        axes_data = Dict("x"=>x, "px"=>px)
+        name = "wigner"
+    end
     all(isfinite,field) || error("Nonfinite Wigner values for $kind")
+    field = reshape(field, size(field,1), size(field,2), nt, length(paths))
     mkpath(out)
-    # Save the plotted arrays in fc_wigner.npz or rad_wigner.npz. The source archives retain the kernels.
-    path = joinpath(out,"$(kind)_wigner.npz")
+    path = joinpath(out,"$(kind)_$name.npz")
     mktempdir(out) do tmp
         file = joinpath(tmp,"snapshot.npz")
-        npzwrite(file,Dict("x"=>x, "px"=>px, "times_fs"=>times, "wigner"=>field))
+        npzwrite(file,Dict(axes_data..., "times_fs"=>times, "wigner"=>field))
         mv(file,path;force=true)
     end
     path

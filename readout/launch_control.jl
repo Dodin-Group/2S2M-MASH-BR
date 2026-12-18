@@ -1,6 +1,6 @@
 # The full MASH ensemble supplies X(t). The launch control variate uses two
 # equal groups. Estimate each group’s coefficient from trajectories in the other group.
-# Figures 4, 7 and 8 share this readout. Densities and yields use the trajectories
+# Figures 4, 5, 8, 9 and 10 share this readout. Densities and yields use the trajectories
 # directly. All matrices here precede trace normalisation.
 
 """Estimate the Fourier coefficients of a centred Gaussian from its sampled draws.

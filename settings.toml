@@ -56,7 +56,7 @@ ground_index = 1
 [dynamics]
 # The stated timestep is the outer interval; MASH refines it locally at a crossing.
 time_step_fs = 1.0
-# Include the propagation endpoint on the saved time grid. Figure 8(b) starts after t=0, when
+# Include the propagation endpoint on the saved time grid. Figure 10(b) starts after t=0, when
 # excitation can be conditioned.
 frame_spacing_fs = 2.0
 fc_end_fs = 150.0

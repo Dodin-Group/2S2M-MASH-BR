@@ -1,28 +1,29 @@
-"""Figure 6: incoherent-radiation response, four coordinate maps and conditioned yields."""
+"""Figure 6: FC and radiative preparation operators from fixed DVR projections."""
 function figure6!(p)
-    need_dynamics_basis!(p)
-    need_phonon_factors!(p)
-    need_quantum!(p, "rad")
-    need_mash!(p, "rad")
-    p.operators && need_operators!(p, "rad")
-
-    # Plot ground-subtracted optical gain/depletion and the excitation-conditioned yield.
-    stem="figure6_radiation"
     stage!(
         p,
         "render_fig6_data",
-        julia(p, "scripts/readout.jl", "rad"),
-        [data(p, "paper/figures/$stem.npz")];
-        dependencies = ["rad_quantum", "rad_mash"],
-        sources = ["scripts/readout.jl", "readout/PlotData.jl"],
+        julia(p, "scripts/readout.jl", "operator-action"),
+        [data(p, "paper/figures/figure6_plot_data.npz")];
+        sources = [
+            "readout/OperatorAction.jl",
+            "readout/Readout.jl",
+            "TwoStateTwoMode.jl",
+            "bath.jl",
+            "readout/data/figure6_reference.npz",
+            "scripts/readout.jl",
+        ],
     )
     stage!(
         p,
         "render_fig6",
         python("plotters/plot_figure6.py"),
-        [data(p, "paper/figures/fig6.$ext") for ext in ("pdf", "png")];
+        [
+            data(p, "paper/figures/fig6.$ext") for
+            ext in ("pdf", "png")
+        ];
         dependencies = ["render_fig6_data"],
-        sources = ["plotters/plot_figure6.py", "plotters/dynamics.py", "plotters/display.py"],
+        sources = ["plotters/plot_figure6.py"],
     )
 end
 

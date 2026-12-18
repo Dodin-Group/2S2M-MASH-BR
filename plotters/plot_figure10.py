@@ -19,7 +19,7 @@ def comparison_curves(data, kind, method):
     return {pair: data[f"{kind}_{pair}"] for pair in pairs}
 
 
-STEM = "fig8"
+STEM = "fig10"
 
 
 def setup_style() -> None:
@@ -154,7 +154,7 @@ def render(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Draw Julia-prepared Figure 8 values")
+    parser = argparse.ArgumentParser(description="Draw Julia-prepared Figure 10 values")
     parser.add_argument("--payload", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()

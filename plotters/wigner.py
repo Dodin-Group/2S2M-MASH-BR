@@ -22,12 +22,17 @@ def panel_limit(field):
     return step, exponent, limit
 
 
-def palette():
+def palette(torsion=False):
     colors = np.loadtxt(Path(__file__).with_name("wigner_palette.csv"), delimiter=",")
     mid = len(colors) // 2
+    cream = np.asarray(SIGNED_CMAP(.5, bytes=True)[:3])
+    if torsion:
+        colors[mid-24:mid+1] = np.linspace(colors[mid-24], cream, 25)
+        colors[mid:mid+25] = np.linspace(cream, colors[mid+24], 25)
+        stops = np.r_[np.linspace(0, .5, mid+1), np.linspace(.5, 1, len(colors)-mid)[1:]]
+        return LinearSegmentedColormap.from_list("torsion", list(zip(stops, colors/255)), N=4097)
     distance = np.abs(np.arange(len(colors)) - mid) / (mid / 8)
     taper = (1 + np.cos(np.pi * np.minimum(distance, 1))) / 2
-    cream = np.asarray(SIGNED_CMAP(.5, bytes=True)[:3])
     colors = np.clip(colors + taper[:, None] * (cream - colors[mid]), 0, 255)
     return LinearSegmentedColormap.from_list("wigner", colors / 255, N=4097)
 
@@ -128,7 +133,7 @@ def main(kind):
     out = Path(os.getenv("FIGURE_OUTPUT_DIR", run/"paper/figures"))
     with np.load(out/f"{kind}_wigner.npz", allow_pickle=False) as data:
         render(kind, data["times_fs"], data["x"], data["px"], data["wigner"],
-               out/("fig4" if kind == "fc" else "fig7"))
+               out/("fig4" if kind == "fc" else "fig8"))
 
 
 if __name__ == "__main__":

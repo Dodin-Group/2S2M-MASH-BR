@@ -4,7 +4,7 @@ using ..Settings
 using NPZ, LinearAlgebra, InteractiveUtils
 export main, make_plan, parse_options
 const BASE = @__DIR__
-const FIG8 = "figure8_operator_discrepancy"
+const FIG10 = "figure10_operator_discrepancy"
 
 struct Stage
     name::String
@@ -46,9 +46,9 @@ function numerical_sources()
 end
 
 function paper_settings()
-    file = joinpath(BASE, "readout/data/figure5_reference.npz")
+    file = joinpath(BASE, "readout/data/figure6_reference.npz")
     settings=TOML.parse(String(vec(npzread(file, ["model_toml"])["model_toml"])))
-    # Figure 5 uses the lower adiabatic preparation.
+    # Figure 6 uses the lower adiabatic preparation.
     get!(settings["radiation"], "mash_delta_p", 1.0)
     settings
 end
@@ -180,20 +180,23 @@ function operator_products(p, kind)
     paths=String[]
     for (i, t) in enumerate(case_times(p, kind))
         kind=="rad" && t==0 && continue
-        push!(paths, data(p, "paper/derived/figure8_records/$kind/frame_$(lpad(i-1,3,'0')).json"))
+        push!(paths, data(p, "paper/derived/figure10_records/$kind/frame_$(lpad(i-1,3,'0')).json"))
         push!(paths, data(p, "paper/raw/$(kind)_mash_operators/rho_$(lpad(Int(t),3,'0'))fs.npy"))
     end
     paths
 end
 
-wigner_requested(p, kind) = (kind == "fc" ? 4 : 7) in p.figures
+tuning_requested(p, kind) = (kind == "fc" ? 4 : 8) in p.figures
+torsion_requested(p, kind) = (kind == "fc" ? 5 : 9) in p.figures
+wigner_requested(p, kind) = tuning_requested(p, kind) || torsion_requested(p, kind)
 
 function case_settings(p, kind)
     s=p.settings
     d=s["dynamics"]
     numerical=Dict(
         "time_step_fs"=>d["time_step_fs"],
-        "wigner"=>wigner_requested(p, kind),
+        "wigner"=>tuning_requested(p, kind),
+        "torsion"=>torsion_requested(p, kind),
         "times"=>case_times(p, kind),
         "snapshots"=>s["figures"][kind*"_snapshots_fs"],
     )
@@ -201,7 +204,7 @@ function case_settings(p, kind)
     numerical
 end
 
-"""Propagate BR and SBR for FC, or PSBR and SBR under irradiation. Archive operators only for Figure 8."""
+"""Propagate BR and SBR for FC, or PSBR and SBR under irradiation. Archive operators only for Figure 10."""
 function need_quantum!(p, kind)
     stage!(
         p,
@@ -218,7 +221,7 @@ function need_quantum!(p, kind)
     )
 end
 
-"""Collect MASH densities and yields, plus phase-space records for Figures 4, 7 or 8."""
+"""Collect MASH densities and yields, plus phase-space records for Figures 4, 5, 8, 9 or 10."""
 function need_mash!(p, kind)
     s=p.settings
     wigner=wigner_requested(p, kind)
@@ -268,19 +271,20 @@ function wigner_figure!(p, kind, number)
     need_quantum!(p, kind)
     need_mash!(p, kind)
     p.operators && need_operators!(p, kind)
-    stage!(p, "render_fig$(number)_data", julia(p, "scripts/readout.jl", "wigner-$kind"),
-           [data(p,"paper/figures/$(kind)_wigner.npz")]; dependencies=["$(kind)_quantum", "$(kind)_mash"])
-    stage!(p, "render_fig$number", python("plotters/wigner.py", kind),
+    view = number in (5, 9) ? "torsion" : "wigner"
+    stage!(p, "render_fig$(number)_data", julia(p, "scripts/readout.jl", "$view-$kind"),
+           [data(p,"paper/figures/$(kind)_$view.npz")]; dependencies=["$(kind)_quantum", "$(kind)_mash"])
+    stage!(p, "render_fig$number", python("plotters/$view.py", kind),
            [data(p, "paper/figures/fig$number.$ext") for ext in ("pdf", "png")];
            dependencies=["render_fig$(number)_data"], sources=["plotters/wigner_palette.csv"])
 end
 
-for number = 2:8
+for number = 2:10
     include("figures/reproduce_figure$number.jl")
 end
 
 function make_plan(settings, figures, root; fresh = false)
-    p=Plan(settings, sort(unique(figures)), abspath(root), 8 in figures, fresh, Stage[], Dict())
+    p=Plan(settings, sort(unique(figures)), abspath(root), 10 in figures, fresh, Stage[], Dict())
     for n in p.figures
         getfield(@__MODULE__, Symbol("figure", n, "!"))(p)
     end
@@ -345,7 +349,7 @@ function storage_estimate(p)
         wigner_requested(p, kind) || continue
         s = only(filter(s -> s.name == kind*"_mash", p.stages))
         reusable(p, s) && continue
-        copies = kind == "rad" ? 2 : 1
+        copies = kind == "fc" ? 1 : 2 * tuning_requested(p, kind) + torsion_requested(p, kind)
         times = p.settings["figures"][kind*"_snapshots_fs"]
         peak += nt * copies * (32.0length(times)+8)
     end
@@ -359,7 +363,7 @@ function write_comparison(p)
             "end_time_fs"=>last(case_times(p, kind)),
         ) for kind in ("fc", "rad")
     )
-    open(io->JSON3.pretty(io, comparison), audit(p, "figure8_config.json"), "w")
+    open(io->JSON3.pretty(io, comparison), audit(p, "figure10_config.json"), "w")
 end
 
 function execute(p; dry = false)
@@ -393,8 +397,10 @@ function execute(p; dry = false)
         environment=Dict(
             "MASH_BR_SETTINGS"=>settings_path,
             "MASH_BR_RUN_ROOT"=>p.root,
-            "MASH_BR_WIGNER_FC"=>string(Int(wigner_requested(p, "fc"))),
-            "MASH_BR_WIGNER_RAD"=>string(Int(wigner_requested(p, "rad"))),
+            "MASH_BR_WIGNER_FC"=>string(Int(tuning_requested(p, "fc"))),
+            "MASH_BR_WIGNER_RAD"=>string(Int(tuning_requested(p, "rad"))),
+            "MASH_BR_TORSION_FC"=>string(Int(torsion_requested(p, "fc"))),
+            "MASH_BR_TORSION_RAD"=>string(Int(torsion_requested(p, "rad"))),
             "MASH_BR_OPERATORS"=>p.operators ? "1" : "0",
             "JULIA_NUM_THREADS"=>string(p.settings["run"]["threads"]),
             "OPENBLAS_NUM_THREADS"=>string(p.settings["run"]["threads"]),
@@ -446,12 +452,12 @@ end
 const HELP = """
 Paper defaults: julia --project=. run.jl
 Custom figure:  julia --project=. run.jl --figure 3 --snapshots 0,50,200,500 --end-fs 2000
-Both Figure 8 preparations: --figure 8 --end-fs 1000
+Both Figure 10 preparations: --figure 10 --end-fs 1000
 
---figure N / --figures 2,3,6   Select calculation dependencies, not just rendering
+--figure N / --figures 2,3,7   Select calculation dependencies, not just rendering
 --end-fs T                    Horizon for the requested dynamics branches
 --fc-end-fs T --rad-end-fs T   Separate FC and radiation horizons
---snapshots a,b,c,d           Four times for one of Figures 3, 4, 6 or 7
+--snapshots a,b,c,d           Four times for one of Figures 3–5 or 7–9
 --fc-snapshots a,b,c,d --rad-snapshots a,b,c,d
 --trajectories N --threads N  Defaults: 10000000 and auto (min(8, Sys.CPU_THREADS))
 --frame-spacing-fs T          Saved-output cadence; default 2 fs, not the 1 fs integration step
@@ -465,7 +471,7 @@ Custom settings use an isolated runs/custom_<id>/ folder by default. Paper
 defaults use the package folder. Only completed stages with matching receipts are reused.
 """
 
-function parse_options(args; default_figures = collect(2:8))
+function parse_options(args; default_figures = collect(2:10))
     options=Dict{String,String}()
     flags=Set{String}()
     i=1
@@ -509,10 +515,10 @@ function parse_options(args; default_figures = collect(2:8))
     figures=haskey(options, "figure") ? [parse(Int, options["figure"])] :
             haskey(options, "figures") ? parse.(Int, split(options["figures"], ',')) :
             default_figures
-    !isempty(figures) && all(n->2<=n<=8, figures) || error("Figure numbers must be 2-8")
+    !isempty(figures) && all(n->2<=n<=10, figures) || error("Figure numbers must be 2-10")
     s=load_settings(get(options, "config", joinpath(BASE, "settings.toml")))
-    fc=any(in(figures), (3, 4, 8))
-    rad=any(in(figures), (6, 7, 8))
+    fc=any(in(figures), (3, 4, 5, 10))
+    rad=any(in(figures), (7, 8, 9, 10))
     d=s["dynamics"]
     f=s["figures"]
     for key in ("trajectories", "threads")
@@ -526,13 +532,13 @@ function parse_options(args; default_figures = collect(2:8))
     end
     haskey(options, "end-fs") && !(fc||rad) && error("This figure has no propagation horizon")
     if haskey(options, "snapshots")
-        length(figures)==1 && only(figures) in (3, 4, 6, 7) ||
-            error("--snapshots is for one of Figures 3, 4, 6 or 7; use separate snapshot options otherwise")
-        key=only(figures) in (3, 4) ? "fc-snapshots" : "rad-snapshots"
+        length(figures)==1 && only(figures) in (3, 4, 5, 7, 8, 9) ||
+            error("--snapshots is for one of Figures 3–5 or 7–9; use separate snapshot options otherwise")
+        key=only(figures) in (3, 4, 5) ? "fc-snapshots" : "rad-snapshots"
         haskey(options, key) && error("Use only one snapshot option for this figure")
         options[key]=options["snapshots"]
     end
-    for (kind, numbers, field) in (("fc", (3,4), "fc_end_fs"), ("rad", (6,7), "rad_end_fs"))
+    for (kind, numbers, field) in (("fc", (3,4,5), "fc_end_fs"), ("rad", (7,8,9), "rad_end_fs"))
         plotted=any(in(figures), numbers)
         key=kind*"-snapshots"
         haskey(options, key) && !plotted && error("--$key requires one of Figures $numbers")
@@ -568,12 +574,15 @@ function parse_options(args; default_figures = collect(2:8))
     # The paper uses a 28 by 210 DVR for the reconstruction and coordinate readout.
     (s["grid"]["nx"], s["grid"]["nphi"])==(28, 210) ||
         error("The paper readout requires the 28 x 210 grid")
-    if 5 in figures
+    if 9 in figures && first(f["rad_snapshots_fs"]) == 0
+        error("Figure 9 requires positive times because the excited population vanishes at launch")
+    end
+    if 6 in figures
         # Check the physical model against the bundled operator-action primitives before plotting
-        # Figure 5.
+        # Figure 6.
         reference=paper_settings()
         all(k->s[k]==reference[k], ("model", "grid", "basis", "phonon", "radiation")) || error(
-            "Figure 5 uses fixed paper primitives; rebuild them for a different physical model",
+            "Figure 6 uses fixed paper primitives; rebuild them for a different physical model",
         )
     end
     config_from_dict(s)
@@ -589,7 +598,7 @@ function parse_options(args; default_figures = collect(2:8))
     )
 end
 
-function main(args = ARGS; default_figures = collect(2:8))
+function main(args = ARGS; default_figures = collect(2:10))
     options=try
         parse_options(args; default_figures = default_figures)
     catch err
@@ -605,14 +614,14 @@ end
 
 """Check renderer dependencies before numerical work, without installing software."""
 function preflight(figures)
-    if any(n -> n in 3:8, figures)
+    if any(n -> n in 3:10, figures)
         check = "import sys; sys.path.insert(0, sys.argv[1]); import matplotlib, numpy, scipy; from display import require_latex; require_latex()"
         cmd = python("-c", check, joinpath(BASE, "plotters"))
         success(pipeline(ignorestatus(Cmd(cmd; dir = BASE)); stdout = devnull)) || error(
             "Plotting setup is incomplete. Install requirements.txt and LaTeX with dvipng before running.",
         )
     end
-    if any(in(figures), (4,7))
+    if any(in(figures), (4,5,8,9))
         Sys.which("pdftoppm") === nothing && error("Install Poppler (pdftoppm) for the manuscript PNGs")
         Sys.which("pdftex") === nothing && error("Install TeX (pdftex) for the selected figures")
     end

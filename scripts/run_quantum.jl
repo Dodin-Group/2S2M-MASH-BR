@@ -1,6 +1,6 @@
 # FC uses phonons alone. Under irradiation the optical generator acts alongside the phonons.
-using MashBR: TwoStateTwoMode, Bath, Launch
-using MashBR.Readout: ci_vectors, ci_kernel
+using MashBR: TwoStateTwoMode, Bath, Launch, Readout
+using MashBR.Readout: ci_kernel
 using .TwoStateTwoMode, MashBR.Settings, .Bath, .Launch
 using .Bath: PollardFriesner, LawsonDriver
 using LinearAlgebra, Mmap, NPZ, JSON3, Dates
@@ -135,7 +135,7 @@ end
 
 function _allocate_quantum_output(basis::VibronicBasis, schedule::TimeSchedule, config::StudyConfig, kind)
     nstates = length(basis.energies)
-    # Coordinate and Wigner snapshots include the requested integer times. Figure 8 uses a regular
+    # Coordinate and Wigner snapshots include the requested integer times. Figure 10 uses a regular
     # cadence shared by the three methods.
     operator_schedule = time_schedule(
         last(schedule.times_fs),
@@ -156,15 +156,13 @@ function _allocate_quantum_output(basis::VibronicBasis, schedule::TimeSchedule, 
         re=open(io->Mmap.mmap(io, Array{Float64,3}, shape), joinpath(scratch, "real.bin"), "w+")
         im=open(io->Mmap.mmap(io, Array{Float64,3}, shape), joinpath(scratch, "imag.bin"), "w+")
     end
-    # Take the Wigner snapshot from the full state before ground subtraction or excitation
-    # conditioning, including off-cadence times.
-    wigner_times = get(ENV,"MASH_BR_WIGNER_"*uppercase(kind),"0") == "1" ?
-        getproperty(config.figures,Symbol(kind*"_snapshots_fs")) : Float64[]
-    wigner_frames = [findfirst(==(t), wigner_times) for t in schedule.times_fs]
-    sheets = isempty(wigner_times) ? nothing : ci_vectors(basis.x,basis.phi,basis.vectors,config.model)
-    wigner_kernel = zeros(ComplexF64,basis.nx,basis.nx,length(wigner_times))
+    # Record Wigner slices on the integration grid, including times between operator saves.
+    modes = Readout.wigner_modes(kind)
+    times = any(modes) ? getproperty(config.figures,Symbol(kind*"_snapshots_fs")) : Float64[]
+    wigner_frames = [findfirst(==(t), times) for t in schedule.times_fs]
+    wigner = Readout.wigner_readout(basis.x, basis.phi, basis.vectors, config, Symbol(kind), times, modes)
     return merge(
-        (; wigner_times, wigner_frames, sheets, wigner_kernel),
+        (; wigner_frames, wigner),
         _allocate_quantum_fields(basis, schedule),
         (; re, im, scratch, operator_schedule, operator_frames),
     )
@@ -173,8 +171,10 @@ end
 function _record_quantum_matrix!(output, rho, frame, launch)
     snapshot = output.wigner_frames[frame]
     if !isnothing(snapshot)
-        # Figures 4 and 7 use the full state. Figure 7 retains the optical ground state.
-        output.wigner_kernel[:,:,snapshot] = ci_kernel(output.sheets,rho; launch)
+        w = output.wigner
+        # Figures 4 and 8 use the full state. Figure 9 conditions on optical excitation.
+        w.sheets === nothing || (w.data["wigner_kernel"][:,:,snapshot] = ci_kernel(w.sheets,rho; launch))
+        w.angular === nothing || Readout.record_torsion!(w, rho, snapshot; launch)
     end
     output.re===nothing && return
     frame = output.operator_frames[frame]
@@ -240,10 +240,7 @@ function _save_quantum_result(
         ),
         "selected_full_space_indices_1based" => Int64.(1:size(output.retained, 1)),
     )
-    if !isempty(output.wigner_times)
-        payload["wigner_kernel"] = output.wigner_kernel
-        payload["wigner_times_fs"] = output.wigner_times
-    end
+    isempty(output.wigner.data["wigner_times_fs"]) || merge!(payload, output.wigner.data)
     if output.re!==nothing
         payload["rho_re"]=output.re
         payload["rho_im"]=output.im
@@ -359,8 +356,8 @@ function run_fc_quantum(
     return destination
 end
 
-# Figure 6 shows the change from the stationary ground density and conditions the yield
-# on excitation. Figure 7 retains the ground contribution.
+# Figure 7 shows the change from the stationary ground density and conditions the yield
+# on excitation. Figure 8 retains the ground contribution.
 function _record_ground_quantum!(
     output,
     response,

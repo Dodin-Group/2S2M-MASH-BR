@@ -126,7 +126,7 @@ end
 """
 Bin selected archive frames into raw (00,11,Re01,Im01) coordinate sums.
 Returns a 4 x Nx x Nphi x Nframe array, before division by trajectory count and
-cell area. Figure 6 uses gain minus loss for the response. Figure 8(b) uses gain alone.
+cell area. Figure 7 uses gain minus loss for the response. Figures 9 and 10(b) use gain alone.
 """
 function compact_snapshots(
     a::Array{Float64,3},
@@ -174,7 +174,8 @@ function collect_case(kind::Symbol, ntraj::Int)
     snapshots=Float64.(vcat(figures[string(kind)*"_snapshots_fs"], finish))
     spacing=Int(dynamics["frame_spacing_fs"])
     wigner_times = Int.(figures[string(kind)*"_snapshots_fs"])
-    wigner = get(ENV, "MASH_BR_WIGNER_"*uppercase(string(kind)), "0") == "1"
+    modes = Readout.wigner_modes(kind)
+    wigner = any(modes)
     record_operators=get(ENV, "MASH_BR_OPERATORS", "1")=="1"
     regular=Int.(saved_times(finish, spacing))
     times=sort(unique(vcat(regular, Int.(snapshots))))
@@ -214,7 +215,7 @@ function collect_case(kind::Symbol, ntraj::Int)
     )
     if kind == :rad
         contract["radiative_density"] = "midpoint insertion, gain minus loss"
-        contract["optical_gain_readout"] = "Figure 8(b) compares the gain on the excited block"
+        contract["optical_gain_readout"] = "Figures 9 and 10(b) use gain on the excited block"
     end
     write_toml(joinpath(path, "contract.toml"), contract)
     nb=ntraj÷batch
@@ -249,14 +250,14 @@ function collect_case(kind::Symbol, ntraj::Int)
             all(isfinite, tw) && all(isfinite, s) && all(isfinite, h) || error("Nonfinite output")
             record_operators && (tracew[first:(first+batch-1)].=tw)
             for (i, f) in enumerate(fi)
-                # Figure 8(b) uses the MASH optical gain for its normalised excited-block comparison.
+                # Figure 10(b) uses the MASH optical gain for its normalised excited-block comparison.
                 buffer=compact_records(a, first, f, config)
                 Base.lock(frame_locks[i]) do
                     write(frame_streams[i], buffer)
                     record_counts[i]+=length(buffer)÷4
                 end
             end
-            wigner && wigner_batch!(wdir, config, kind, wigner_times, snapshot_indices[1:end-1], first, batch, seed, dt, a, lk)
+            wigner && wigner_batch!(wdir, config, kind, modes, wigner_times, snapshot_indices[1:end-1], first, batch, seed, dt, a, tw, lk)
             Base.lock(lk) do
                 histogram_sum.+=h
                 histogram_sumsq.+=h .^ 2
@@ -300,7 +301,7 @@ function collect_case(kind::Symbol, ntraj::Int)
         )
         if wigner
             BLAS.set_num_threads(Threads.nthreads())
-            finish_wigner(wdir, config, kind, wigner_times, ntraj, joinpath(path,"wigner.npz"),initial)
+            finish_wigner(wdir, config, kind, modes, wigner_times, ntraj, joinpath(path,"wigner.npz"),initial)
         end
         write_toml(joinpath(path, "result.toml"), result)
         println("COMPLETE ", kind, " ", round(result["wall_compute_s"]; digits = 2), " s")

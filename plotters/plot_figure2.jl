@@ -83,7 +83,7 @@ function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font
 
     deep_red = CairoMakie.RGBf(0.78, 0.05, 0.05)
     cool_purple = CairoMakie.RGBf(0.15, 0.25, 0.90)
-    neutral_white = CairoMakie.RGBf(253 / 255, 251 / 255, 243 / 255)
+    neutral_white = CairoMakie.RGBf(254 / 255, 252 / 255, 247 / 255)
     cmap_S0 = CairoMakie.cgrad([neutral_white, deep_red])
     cmap_S1 = CairoMakie.cgrad([neutral_white, cool_purple])
 

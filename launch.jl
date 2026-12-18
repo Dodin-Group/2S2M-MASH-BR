@@ -97,7 +97,7 @@ This analytic preparation is DVR independent. Its x width differs from FC,
 while the harmonic torsional widths coincide.
 """
 function ground_widths(m)
-    # Use the lower-surface radiation width. Figure 5 derives it independently as a preparation check.
+    # Use the lower-surface radiation width. Figure 6 derives it independently as a preparation check.
     gap=m.E1-m.E0
     kx=m.omega_x-2m.lambda^2/gap
     kphi=m.W0/2

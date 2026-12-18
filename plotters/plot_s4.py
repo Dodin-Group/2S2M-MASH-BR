@@ -1,4 +1,4 @@
-"""Figure S4 uses the same coordinate readout as Figures 3 and 6."""
+"""Figure S4 uses the same coordinate readout as Figures 3 and 7."""
 
 from pathlib import Path
 import argparse

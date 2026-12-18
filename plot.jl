@@ -1,5 +1,5 @@
 # Render saved figures with plot.jl [numbers] [--output RUN].
-# Use --recompute-metric to recalculate Figure 8 distances from retained operators.
+# Use --recompute-metric to recalculate Figure 10 distances from retained operators.
 using MashBR: Readout, PaperWorkflow
 using .Readout, LinearAlgebra, NPZ, TOML
 const BASE = @__DIR__
@@ -19,8 +19,8 @@ if abspath(PROGRAM_FILE) == (@__FILE__)
                 nothing
             else
                 n = tryparse(Int, arg)
-                n !== nothing && 2 <= n <= 8 ||
-                    error("Expected figure 2-8 or a recognised option, got $arg")
+                n !== nothing && 2 <= n <= 10 ||
+                    error("Expected figure 2-10 or a recognised option, got $arg")
             end
             index += 1
         end
@@ -47,12 +47,12 @@ const RUN = let
     end
 end
 
-"""Re-evaluate Figure 8 from saved operators, without trajectories or reconstruction."""
+"""Re-evaluate Figure 10 from saved operators, without trajectories or reconstruction."""
 function recompute_metric()
     BLAS.set_num_threads(Threads.nthreads())
     started = time()
-    original = joinpath(RUN, "output/paper/derived/figure8_records")
-    records = joinpath(RUN, "output/paper/derived/figure8_recomputed_metrics")
+    original = joinpath(RUN, "output/paper/derived/figure10_records")
+    records = joinpath(RUN, "output/paper/derived/figure10_recomputed_metrics")
     raw = joinpath(RUN, "output/paper/raw")
     for kind in ("fc", "rad")
         # Read the optical-ground index from the saved radiative preparation.
@@ -88,9 +88,9 @@ function recompute_metric()
         end
     end
     metric_seconds = time() - started
-    payload = prepare_figure8_plot(
+    payload = prepare_figure10_plot(
         records,
-        joinpath(RUN, "audit/figure8_config.json"),
+        joinpath(RUN, "audit/figure10_config.json"),
         joinpath(RUN, "output/paper/figures"),
     )
     write_json(
@@ -105,7 +105,7 @@ function recompute_metric()
 end
 
 """Render selected figure numbers from saved payloads, without numerical recalculation."""
-function plot_figures(figures = 2:8)
+function plot_figures(figures = 2:10)
     PaperWorkflow.preflight(figures)
     julia = Base.julia_cmd()
     python = get(ENV, "PYTHON_EXE", "python3")
@@ -116,22 +116,25 @@ function plot_figures(figures = 2:8)
         "MASH_BR_RUN_ROOT" => RUN,
     )
     mkpath(environment["MPLCONFIGDIR"])
-    metric = joinpath(output, "figure8_operator_discrepancy_data.npz")
+    metric = joinpath(output, "figure10_operator_discrepancy_data.npz")
     commands = Dict(
         2 => `$julia --project=$(joinpath(BASE,"plotters")) plotters/plot_figure2.jl`,
         3 => `$python plotters/plot_figure3.py`,
         4 => `$python plotters/wigner.py fc`,
-        5 => `$python plotters/plot_figure5.py`,
+        5 => `$python plotters/torsion.py fc`,
         6 => `$python plotters/plot_figure6.py`,
-        7 => `$python plotters/wigner.py rad`,
-        8 => `$python plotters/plot_figure8.py --payload $metric --output-dir $output`,
+        7 => `$python plotters/plot_figure7.py`,
+        8 => `$python plotters/wigner.py rad`,
+        9 => `$python plotters/torsion.py rad`,
+        10 => `$python plotters/plot_figure10.py --payload $metric --output-dir $output`,
     )
     for figure in figures
-        if figure in (4,7)
-            kind = figure == 4 ? "fc" : "rad"
+        if figure in (4,5,8,9)
+            kind = figure in (4,5) ? "fc" : "rad"
+            view = figure in (5,9) ? "torsion" : "wigner"
             # Rebuild a missing Wigner payload from saved kernels.
-            if !isfile(joinpath(output,kind*"_wigner.npz"))
-                Readout.prepare_wigner_plot(joinpath(RUN,"output"),kind,output)
+            if !isfile(joinpath(output,"$(kind)_$view.npz"))
+                Readout.prepare_wigner_plot(joinpath(RUN,"output"),kind,output; torsion = view == "torsion")
             end
         end
         println("Rendering Figure ", figure)
@@ -146,6 +149,6 @@ if abspath(PROGRAM_FILE) == @__FILE__
     recompute = RECOMPUTE
     recompute && recompute_metric()
     numbers = filter(!=("--recompute-metric"), PLOT_ARGS)
-    figures = isempty(numbers) ? (recompute ? [8] : 2:8) : parse.(Int, numbers)
+    figures = isempty(numbers) ? (recompute ? [10] : 2:10) : parse.(Int, numbers)
     plot_figures(figures)
 end

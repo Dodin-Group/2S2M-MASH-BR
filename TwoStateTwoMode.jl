@@ -116,7 +116,7 @@ The vacuum retains its continuum normalisation. FC is normalised on the grid.
 These packets are independent of the coupled DVR ground eigenvector.
 """
 function operator_reference_packets(model, x_points, phi_points, area)
-    # Figure 5 constructs the two harmonic packets directly on the DVR grid.
+    # Figure 6 constructs the two harmonic packets directly on the DVR grid.
     massx, massphi = 1/model["inverse_mass_x"], 1/model["inverse_mass_phi"]
     wx = sqrt((model["omega_x"]-2model["lambda"]^2/(model["E1"]-model["E0"]))/massx)
     wp = sqrt(model["W0"]/(2massphi))

@@ -4,7 +4,7 @@ using FFTW, LinearAlgebra, Mmap, NPZ, JSON3, TOML
 
 using ..TwoStateTwoMode, ..Bath
 using ..Launch: radiative_bloch
-using ..Bath: figure5_mannouch_source
+using ..Bath: figure6_mannouch_source
 
 # BR and PSBR retain the full phonon tensor. Only PSBR adds the partial-secular radiation term.
 quantum_methods(kind) = kind == "fc" ? ("br", "sbr") : ("psbr", "sbr")
@@ -14,6 +14,7 @@ include("frame_io.jl")
 include("binned_wigner.jl")
 include("launch_control.jl")
 include("wigner_slice.jl")
+include("torsion.jl")
 include("superfidelity_metric.jl")
 include("PlotData.jl")
 include("OperatorAction.jl")
@@ -31,9 +32,9 @@ export CompactRecord,
     write_json,
     read_json,
     yield_statistics,
-    prepare_figure8_plot,
-    prepare_figure5_plot,
-    compute_figure5_operators
+    prepare_figure10_plot,
+    prepare_figure6_plot,
+    compute_figure6_operators
 
 read_json(path) = JSON3.read(read(path, String), Dict{String,Any})
 function write_json(path, value)

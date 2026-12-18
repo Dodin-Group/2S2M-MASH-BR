@@ -1,4 +1,4 @@
-using Test, MashBR, LinearAlgebra, Random, TOML, NPZ
+using Test, MashBR, LinearAlgebra, Random, TOML
 using MashBR: Settings, TwoStateTwoMode, Bath, Launch, Readout, PaperWorkflow
 
 const ROOT = dirname(@__DIR__)
@@ -40,18 +40,18 @@ end
     bad = deepcopy(settings)
     bad["phonon"]["modse_per_channel"] = pop!(bad["phonon"], "modes_per_channel")
     @test_throws ErrorException Settings.config_from_dict(bad)
-    @test PaperWorkflow.parse_options(String[]).figures == collect(2:8)
-    for mask = 1:127
-        figures = [n for n = 2:8 if mask & (1 << (n-2)) != 0]
+    @test PaperWorkflow.parse_options(String[]).figures == collect(2:10)
+    for mask = 1:511  # All nonempty selections of Figures 2–10.
+        figures = [n for n = 2:10 if mask & (1 << (n-2)) != 0]
         p = PaperWorkflow.make_plan(settings, figures, tempdir())
         @test length(p.stages) == length(unique(s.name for s in p.stages))
         @test ("structure" in keys(p.signatures)) == (2 in figures)
-        @test ("fc_mash" in keys(p.signatures)) == any(in(figures),(3,4,8))
-        @test ("rad_mash" in keys(p.signatures)) == any(in(figures),(6,7,8))
-        @test p.operators == (8 in figures)
+        @test ("fc_mash" in keys(p.signatures)) == any(in(figures), (3, 4, 5, 10))
+        @test ("rad_mash" in keys(p.signatures)) == any(in(figures), (7, 8, 9, 10))
+        @test p.operators == (10 in figures)
     end
     single = PaperWorkflow.make_plan(settings, [3], tempdir())
-    full = PaperWorkflow.make_plan(settings, collect(2:8), tempdir())
+    full = PaperWorkflow.make_plan(settings, collect(2:10), tempdir())
     @test single.signatures["dynamics"] == full.signatures["dynamics"]
     @test PaperWorkflow.is_paper_settings(settings)
     mktempdir() do dir
@@ -67,19 +67,20 @@ end
             "--config",
             config,
             "--figure",
-            "5",
+            "6",
         ])
     end
-    for (fig,kind) in [(4,"fc"),(7,"rad")]
+    for (fig, kind) in [(4, "fc"), (5, "fc"), (8, "rad")]
         options = PaperWorkflow.parse_options(["--figure",string(fig),"--snapshots","0,1,2,3"])
         @test options.settings["figures"][kind*"_snapshots_fs"] == [0,1,2,3]
     end
-    for args in (["--figure", "9"], ["--snapshots", "0,1,2,3"], ["--threads", "0"], ["--unknown"])
+    for args in (["--figure", "11"], ["--figure", "9", "--snapshots", "0,1,2,3"],
+                 ["--snapshots", "0,1,2,3"], ["--threads", "0"], ["--unknown"])
         @test_throws Exception PaperWorkflow.parse_options(args)
     end
 end
 
-@testset "Exact coordinate snapshots and regular operator cadence" begin
+@testset "Snapshot times and saved operator intervals" begin
     s = Settings.time_schedule(27.0, 2.0, 1.0; snapshots = [5.0, 25.0])
     @test 25 in s.saved_steps
     @test s.times_fs[s.step_to_frame[25]] == 25
@@ -144,8 +145,8 @@ end
     @test isapprox(tr(rho), original_trace; atol = 1e-12)
 end
 
-@testset "Independent Figure 5" begin
-    result = Readout.compute_figure5_operators(joinpath(ROOT, "readout/data/figure5_reference.npz"))
+@testset "Figure 6 preparation and source operators" begin
+    result = Readout.compute_figure6_operators(joinpath(ROOT, "readout/data/figure6_reference.npz"))
     @test size(result["matrices"]) == (5, 856, 856)
     @test all(isfinite, result["matrices"])
     @test all(isfinite, result["coordinate_panels_signed"])
@@ -180,6 +181,31 @@ end
     @test field[2,2,2] ≈ -field[2,4,2]
     kernels[2,1,2] = 0
     @test_throws ErrorException Readout.tuning_wigner(nodes,kernels,q,p)
+end
+
+@testset "Torsion at x = 0 and optical conditioning" begin
+    @test Readout.fourier_weight.(-3:3) ≈ [-2/(3pi), 0, 2/pi, 1, 2/pi, 0, -2/(3pi)]
+    phi = (0:7) .* (2pi/8)
+    # Orthogonal electronic sheets with momenta +1 and -2, with g at index 2.
+    V = zeros(ComplexF64,32,2)
+    V[1:8,1] = cis.(phi)/sqrt(8)
+    V[17:24,2] = cis.(-2phi)/sqrt(8)
+    config = (radiation=(ground_index=2,),)
+    modes = (tuning=false, torsion=true)
+    for kind in (:fc, :rad)
+        w = Readout.wigner_readout([0.,1.],phi,V,config,kind,[1],modes)
+        Readout.record_torsion!(w,[.25 .1im; -.1im .75],1)
+        angles, p, W = Readout.torsional_wigner(phi,w.data["torsion_kernel"])
+        expected = kind == :fc ? .25 .* (p .== 1) .+ .75 .* (p .== -2) : Float64.(p .== 1)
+        @test angles == -90:0.5:269.5
+        @test maximum(abs, 2pi .* W[:,:,1] .- expected) < 1e-12
+    end
+    # Adjacent rotor modes contribute at odd Fourier order, including a negative lobe.
+    psi = (1 .+ im .* cis.(phi)) / 4
+    a, k, W = Readout.torsional_wigner(phi, reshape(psi * psi',8,8,1))
+    @test 2pi .* W[findfirst(==(2),k),:,1] ≈ (2/(3pi)) .* sind.(a)
+    @test Collector.wigner_branches(:rad,modes) == (:gain,)
+    @test Collector.wigner_branches(:rad,(tuning=true,torsion=true)) == (:dark,:response,:gain)
 end
 
 @testset "Configured optical-ground projection" begin
@@ -218,12 +244,11 @@ end
 
 # Opt in to the renderer and solver smoke test using a small trajectory ensemble.
 if get(ENV, "MASH_BR_SMOKE", "0") == "1"
-    @testset "Small end-to-end FC figures and radiative Wigner figure" begin
+    @testset "Small end-to-end FC and radiation figures" begin
         mktempdir() do out
-            cmd = `$(Base.julia_cmd()) --project=$ROOT $ROOT/run.jl --figures 3,4,5,7 --trajectories 4000 --threads 2 --end-fs 20 --fc-snapshots 0,5,12,20 --rad-snapshots 0,5,12,20 --output $out`
+            cmd = `$(Base.julia_cmd()) --project=$ROOT $ROOT/run.jl --figures 3,4,5,6,7,8,9 --trajectories 4000 --threads 2 --end-fs 20 --fc-snapshots 0,5,12,20 --rad-snapshots 5,10,15,20 --output $out`
             @test success(cmd)
-            for file in
-                ("fig3.pdf", "fig4.pdf", "fig5.pdf", "fig7.pdf")
+            for file in ("fig$n.pdf" for n in 3:9)
                 @test filesize(joinpath(out, "output/paper/figures", file)) > 1000
             end
             @test isfile(joinpath(out, "audit/environment.json"))

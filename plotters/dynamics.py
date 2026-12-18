@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Render Figures 3 and 6 from Julia-prepared coordinate densities and yields.
+"""Render Figures 3 and 7 from Julia-prepared coordinate densities and yields.
 
 Each complete S1-over-S0 coordinate block has a 1.2:1 footprint. Figure 3
-uses the Figure 2 sequential sheet colours, while Figure 6 retains the signed
+uses the Figure 2 sequential sheet colours, while Figure 7 retains the signed
 radiative-response convention. The lower strip contains the method-resolved
 conditioned quantum yield, already calculated from unfiltered data in Julia.
 """
@@ -35,9 +35,9 @@ from display import (
 TARGET_MANUSCRIPT_PPI = float(os.environ.get("MASH_BR_RASTER_PPI", "600"))
 # Scale the standalone raster resolution for the figure's reduction to manuscript width.
 FIGURE3_MANUSCRIPT_SCALE = 300.0 / 633.0
-FIGURE6_MANUSCRIPT_SCALE = 300.0 / 636.0
+FIGURE7_MANUSCRIPT_SCALE = 300.0 / 636.0
 FIGURE3_RASTER_DPI = TARGET_MANUSCRIPT_PPI * FIGURE3_MANUSCRIPT_SCALE
-FIGURE6_RASTER_DPI = TARGET_MANUSCRIPT_PPI * FIGURE6_MANUSCRIPT_SCALE
+FIGURE7_RASTER_DPI = TARGET_MANUSCRIPT_PPI * FIGURE7_MANUSCRIPT_SCALE
 BR_STYLE = {"marker": "x", "linestyle": "--", "linewidth": 1.35}
 METHOD_STYLES = {
     "MASH": {"marker": "o", "linestyle": "-", "linewidth": 1.45},
@@ -533,11 +533,11 @@ def render_figure(
 
 
 def main(kind):
-    """Draw Figure 3 (fc) or 6 (rad) from its Julia-prepared payload."""
+    """Draw Figure 3 (fc) or 7 (rad) from its Julia-prepared payload."""
     base = Path(__file__).resolve().parents[1]
     output = Path(os.environ.get("FIGURE_OUTPUT_DIR", base / "output/paper/figures"))
     fc = kind == "fc"
-    stem = output / ("figure3_fc_dynamics" if fc else "figure6_radiation")
+    stem = output / ("figure3_fc_dynamics" if fc else "figure7_radiation")
     payload = stem.with_suffix(".npz")
     with np.load(payload, allow_pickle=False) as z:
         runs = {
@@ -550,7 +550,7 @@ def main(kind):
         snapshots = z["snapshots_fs"]
         lower, upper = z["mash_yield_lower"], z["mash_yield_upper"]
         end_time = float(z["end_time_fs"][0])
-    stem = output / ("fig3" if fc else "fig6")
+    stem = output / ("fig3" if fc else "fig7")
     setup_style()
     limits = coordinate_limits(runs, FC_LIMITS if fc else RAD_LIMITS, not fc)
     render_figure(
@@ -563,7 +563,7 @@ def main(kind):
         not fc,
         stem.with_suffix(".png"),
         stem.with_suffix(".pdf"),
-        FIGURE3_RASTER_DPI if fc else FIGURE6_RASTER_DPI,
+        FIGURE3_RASTER_DPI if fc else FIGURE7_RASTER_DPI,
         uncertainty=(lower, upper) if fc else None,
     )
     print(stem.with_suffix(".pdf"))

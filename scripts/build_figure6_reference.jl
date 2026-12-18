@@ -2,14 +2,14 @@
 
 This maintenance script uses an existing eigenbasis once. The FC phonon action
 is constructed directly from the bath correlation, without a BR factor cache.
-Normal Figure 5 production uses neither a runtime DVR nor trajectory outputs.
+Normal Figure 6 production uses neither a runtime DVR nor trajectory outputs.
 The input contains 44 projected primitive kets, not five density matrices.
 =#
 include("run_quantum.jl")
 using MashBR: Readout
 using .Readout, MashBR.Settings, TOML
 
-function build_figure5_reference()
+function build_figure6_reference()
     BLAS.set_num_threads(Threads.nthreads())
     started = time()
     config = paper_config()
@@ -82,10 +82,10 @@ function build_figure5_reference()
         "sigma_x"=>[sx],
         "sigma_phi"=>[sp],
     )
-    path = joinpath(BASE, "readout/data/figure5_reference.npz")
+    path = joinpath(BASE, "readout/data/figure6_reference.npz")
     temporary = path * ".tmp.npz"
     npzwrite(temporary, payload)
-    result = compute_figure5_operators(temporary)
+    result = compute_figure6_operators(temporary)
 
     # Use the production factors only to check the independently calculated phonon action.
     Bplus = Bath.build_Bplus_matrices(basis.energies, phonons)
@@ -120,10 +120,10 @@ function build_figure5_reference()
     # Verify that the projected reference represents the same physical action in eigenbasis and
     # coordinate space.
     fc_error<1e-12 && rad_error<1e-18 && maximum(coordinate_errors)<1e-12 ||
-        error("Figure 5 fixed projection disagrees with its defining operators")
+        error("Figure 6 fixed projection disagrees with its defining operators")
     mv(temporary, path; force = true)
     write_json(
-        joinpath(RUN, "audit/figure5_reference.json"),
+        joinpath(RUN, "audit/figure6_reference.json"),
         Dict(
             "primitive_kets"=>length(names),
             "stored_MASH_matrix"=>false,
@@ -140,5 +140,5 @@ function build_figure5_reference()
 end
 
 if abspath(PROGRAM_FILE)==@__FILE__
-    build_figure5_reference()
+    build_figure6_reference()
 end

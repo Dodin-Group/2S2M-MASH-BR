@@ -1,4 +1,4 @@
-# Run the selected manuscript figures, or all seven with the paper settings.
+# Run the selected manuscript figures, or all nine with the paper settings.
 using MashBR: PaperWorkflow
 using .PaperWorkflow
 

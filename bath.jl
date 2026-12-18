@@ -841,7 +841,7 @@ end
 
 
 # MASH averages the classical Gaussian white-noise field analytically. To first order in intensity the
-# midpoint insertion supplies signed gain and loss on one subsequent path. Figure 5 integrates its
+# midpoint insertion supplies signed gain and loss on one subsequent path. Figure 6 integrates its
 # initial spin weights analytically.
 
 """Local excitation rate k_rad(R), in fs^-1.
@@ -891,7 +891,7 @@ function source_weights(traj, m, w_pop, w_coh, newspin)
     (gain_w_pop, gain_w_coh, loss_w_pop, loss_w_coh)
 end
 
-function figure5_polynomial_product(a, b)
+function figure6_polynomial_product(a, b)
     result = Dict{Tuple{Int,Int},Float64}()
     for ((p, m), x) in a, ((q, n), y) in b
         key = (p+q, m+n)
@@ -901,7 +901,7 @@ function figure5_polynomial_product(a, b)
 end
 
 """Coefficients of k(R)^3 and k(R)^2 d(R), where the traceless electronic Hamiltonian is k sigma_z+d sigma_x."""
-function figure5_source_polynomials(model)
+function figure6_source_polynomials(model)
     w = (model["W0"]+model["W1"])/4
     k = Dict(
         (0, 0)=>(model["E0"]-model["E1"])/2+w,
@@ -909,12 +909,12 @@ function figure5_source_polynomials(model)
         (0, -1)=>-w/2,
         (1, 0)=>-model["kappa"]/2,
     )
-    k2 = figure5_polynomial_product(k, k)
-    figure5_polynomial_product(k2, k), figure5_polynomial_product(k2, Dict((1, 0)=>model["lambda"]))
+    k2 = figure6_polynomial_product(k, k)
+    figure6_polynomial_product(k2, k), figure6_polynomial_product(k2, Dict((1, 0)=>model["lambda"]))
 end
 
 """Einstein prefactor: rate*(P_plus-P_minus)=C*k^2*(k sigma_z+d sigma_x)."""
-function figure5_source_prefactor(r)
+function figure6_source_prefactor(r)
     # The local gap is 2r, with r²=k²+d². Combining the cubic Einstein rate, dipole factor and
     # adiabatic projectors leaves C k²(k sigma_z+d sigma_x) in inverse femtoseconds.
     mu = r["dipole_debye"]*DEBYE_C_M
@@ -923,7 +923,7 @@ function figure5_source_prefactor(r)
 end
 
 """Weyl midpoint monomials expressed as outer products of primitive kets."""
-function figure5_add_midpoint!(C, polynomial, lookup, left, right, scale)
+function figure6_add_midpoint!(C, polynomial, lookup, left, right, scale)
     # Expand the midpoint powers and torsional Fourier factors into left and right kets. Conjugating
     # the right ket reverses m. The k³ and k²d terms need only p+|m|<=3 in the cis-centred harmonic
     # packet.
@@ -938,7 +938,7 @@ end
 Exact initial/insertion spin averages give the local gain-minus-loss kernel.
 No trajectory propagation, spin sampling or stored MASH operator is used here.
 """
-function figure5_mannouch_source(data, configuration)
+function figure6_mannouch_source(data, configuration)
     # Analytically average the same MASH preparation weights over the sphere. Report any trace
     # residual after finite projection without renormalising the source.
     names = split(String(copy(data["ket_names"])), '\n')
@@ -947,12 +947,12 @@ function figure5_mannouch_source(data, configuration)
         (s, p, m)=>i for (i, name) in enumerate(names) for s = 0:1 for
         (p, m) in zip(data["mash_powers"], data["mash_harmonics"]) if name == "mash_$(s)_$(p)_$(m)"
     )
-    diagonal, offdiagonal = figure5_source_polynomials(configuration["model"])
-    scale = figure5_source_prefactor(configuration["radiation"])
-    figure5_add_midpoint!(C, diagonal, lookup, 0, 0, scale)
-    figure5_add_midpoint!(C, diagonal, lookup, 1, 1, -scale)
-    figure5_add_midpoint!(C, offdiagonal, lookup, 0, 1, scale)
-    figure5_add_midpoint!(C, offdiagonal, lookup, 1, 0, scale)
+    diagonal, offdiagonal = figure6_source_polynomials(configuration["model"])
+    scale = figure6_source_prefactor(configuration["radiation"])
+    figure6_add_midpoint!(C, diagonal, lookup, 0, 0, scale)
+    figure6_add_midpoint!(C, diagonal, lookup, 1, 1, -scale)
+    figure6_add_midpoint!(C, offdiagonal, lookup, 0, 1, scale)
+    figure6_add_midpoint!(C, offdiagonal, lookup, 1, 0, scale)
     C
 end
 
@@ -967,7 +967,7 @@ export BRFactorCache,
     MolecularBath,
     radiation_rate,
     source_weights,
-    figure5_mannouch_source,
+    figure6_mannouch_source,
     operator_reference_phonons,
     phonon_action_ket
 end

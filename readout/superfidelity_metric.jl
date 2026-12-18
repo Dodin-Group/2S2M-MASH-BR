@@ -1,4 +1,4 @@
-# Evaluate Figure 8 distances on Hermitian, trace-one copies of the operators. Radially contract only
+# Evaluate Figure 10 distances on Hermitian, trace-one copies of the operators. Radially contract only
 # when the purity exceeds one.
 const NUMERICAL_TOLERANCE = 2e-10
 

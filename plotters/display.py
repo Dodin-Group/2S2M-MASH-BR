@@ -11,7 +11,7 @@ from scipy.ndimage import gaussian_filter
 # before smoothing with nearest-edge extension.
 DISPLAY_GAMMA = float(np.log(0.14) / np.log(0.01))
 DISPLAY_SIGMA = (0.225, 0.325)  # Gaussian display widths in tuning and torsional grid cells.
-NEUTRAL = (253.0 / 255.0, 251.0 / 255.0, 243.0 / 255.0)
+NEUTRAL = (254 / 255, 252 / 255, 247 / 255)
 STATE_MAXIMA = ((0.780, 0.050, 0.050), (0.150, 0.250, 0.900))
 
 

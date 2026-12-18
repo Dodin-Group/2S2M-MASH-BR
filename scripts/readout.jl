@@ -6,7 +6,7 @@ const RUN=get(ENV, "MASH_BR_RUN_ROOT", BASE)
 """
 Read FC or radiative gain records alongside both quantum operators in time order.
 Save each reconstructed MASH operator before normalisation and remove the
-temporary records once the corresponding Figure 8 distances have been saved.
+temporary records once the corresponding Figure 10 distances have been saved.
 Only radiation's comparison copies exclude the optical-ground row and column.
 """
 function process_case(kind)
@@ -24,7 +24,7 @@ function process_case(kind)
     basis=nothing
     GC.gc()
     counts = Dict(zip(contract["operator_times_fs"], result["record_counts"]))
-    destination=joinpath(RUN, "output/paper/derived/figure8_records", kind)
+    destination=joinpath(RUN, "output/paper/derived/figure10_records", kind)
     matrices=joinpath(RUN, "output/paper/raw", kind*"_mash_operators")
     mkpath(destination)
     mkpath(matrices)
@@ -45,7 +45,7 @@ function process_case(kind)
             native_path=joinpath(matrices, "rho_"*lpad(frame_time_fs, 3, '0')*"fs.npy")
             npzwrite(native_path*".tmp", mash)
             mv(native_path*".tmp", native_path; force = true)
-            # Save the MASH operator before the optical-ground projection specific to Figure 8(b).
+            # Save the MASH operator before the optical-ground projection for Figures 9 and 10(b).
             distances, metric=evaluate_superfidelity_metric(mash, br, sbr; ground_index)
             write_json(
                 joinpath(destination, "frame_"*lpad(index-1, 3, '0')*".json"),
@@ -83,7 +83,7 @@ function read_array(path, shape)
 end
 
 """
-Combine MASH and quantum results for the FC densities (Figure 3) or radiative response (Figure 6).
+Combine MASH and quantum results for the FC densities (Figure 3) or radiative response (Figure 7).
 Writes a renderer-ready NPZ plus preparation metadata and returns the NPZ path.
 All three methods must have the requested snapshots.
 """
@@ -143,7 +143,7 @@ function prepare_mannouch_density(kind, output)
         payload[method*"_times_fs"]=times
         payload[method*"_yield"]=vec(quantum_data["quantum_yield"])
     end
-    stem=kind=="fc" ? "figure3_fc_dynamics" : "figure6_radiation"
+    stem=kind=="fc" ? "figure3_fc_dynamics" : "figure7_radiation"
     mkpath(output)
     destination=joinpath(output, stem*".npz")
     npzwrite(destination, payload)
@@ -163,7 +163,7 @@ function prepare_mannouch_density(kind, output)
     destination
 end
 
-"""Export six compact endpoint NPZs for SI Figure S4 from a completed 3 ps Figure 3/6 run.
+"""Export six compact endpoint NPZs for SI Figure S4 from a completed 3 ps run of Figures 3 and 7.
 
 Only the final coordinate fields are copied. No propagation, smoothing or
 normalisation is performed. Radiation retains the signed gain-minus-loss response.
@@ -214,20 +214,20 @@ function main()
     BLAS.set_num_threads(Threads.nthreads())
     kind=ARGS[1]
     out=length(ARGS)>1 ? abspath(ARGS[2]) : joinpath(RUN, "output/paper/figures")
-    fixed=joinpath(BASE, "readout/data/figure5_reference.npz")
+    fixed=joinpath(BASE, "readout/data/figure6_reference.npz")
     if kind in ("reconstruct-fc", "reconstruct-rad")
         process_case(split(kind, '-')[2])
-    elseif kind in ("wigner-fc", "wigner-rad")
-        println(Readout.prepare_wigner_plot(joinpath(RUN,"output"), split(kind,'-')[2], out))
+    elseif kind in ("wigner-fc", "wigner-rad", "torsion-fc", "torsion-rad")
+        println(Readout.prepare_wigner_plot(joinpath(RUN,"output"), split(kind,'-')[2], out; torsion=startswith(kind,"torsion")))
     elseif kind in ("fc", "rad")
         println(prepare_mannouch_density(kind, out))
     elseif kind == "operator-action"
-        println(prepare_figure5_plot(fixed, joinpath(out, "figure5_plot_data.npz")))
+        println(prepare_figure6_plot(fixed, joinpath(out, "figure6_plot_data.npz")))
     elseif kind == "operator-distances"
         println(
-            prepare_figure8_plot(
-                joinpath(RUN, "output/paper/derived/figure8_records"),
-                joinpath(RUN, "audit/figure8_config.json"),
+            prepare_figure10_plot(
+                joinpath(RUN, "output/paper/derived/figure10_records"),
+                joinpath(RUN, "audit/figure10_config.json"),
                 out,
             ),
         )

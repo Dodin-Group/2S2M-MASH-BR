@@ -36,7 +36,7 @@ class CoordinateRegistration(unittest.TestCase):
             with self.subTest(nodes=nodes), self.assertRaises(ValueError):
                 coordinate_extent(nodes, self.phi)
 
-    def test_dynamics_and_a3_keep_data_and_limits(self):
+    def test_density_axis_preserves_data_and_limits(self):
         density = np.arange(self.x.size * self.phi.size, dtype=float).reshape(28, 210)
         run = {"x": self.x, "phi_deg": self.phi}
         for state, signed in ((0, False), (1, False), (0, True), (1, True)):

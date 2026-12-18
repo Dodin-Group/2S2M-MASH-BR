@@ -27,13 +27,13 @@ function yield_statistics(s, n)
     (; mean = means, se_mean = sqrt.(variance), y, se, resolved, den = d, den_se = ds)
 end
 
-const FIGURE8_STEM = "figure8_operator_discrepancy"
+const FIGURE10_STEM = "figure10_operator_discrepancy"
 
 """
 Assemble the requested FC/radiation comparison records into NPZ and TSV plot data.
 No dynamics, reconstruction or metric reevaluation occurs here. Returns the NPZ path.
 """
-function prepare_figure8_plot(records_root, config_path, output_dir; stem = FIGURE8_STEM)
+function prepare_figure10_plot(records_root, config_path, output_dir; stem = FIGURE10_STEM)
     config = read_json(config_path)
     payload = Dict{String,Any}()
     maximum_distance = 0.0
