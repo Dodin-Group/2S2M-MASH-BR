@@ -82,7 +82,7 @@ Completed calculations are reused when their inputs match. Add `--fresh` to reru
 
 ## Data
 
-Paper data are available on [Zenodo](https://doi.org/10.5281/zenodo.25187582).
+Paper data are available on [Zenodo](https://doi.org/10.5281/zenodo.25395050).
 
 ## Individual Figures
 
