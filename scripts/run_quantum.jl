@@ -1,6 +1,5 @@
 # FC uses phonons alone. Under irradiation the optical generator acts alongside the phonons.
 using MashBR: TwoStateTwoMode, Bath, Launch, Readout
-using MashBR.Readout: ci_kernel
 using .TwoStateTwoMode, MashBR.Settings, .Bath, .Launch
 using .Bath: PollardFriesner, LawsonDriver
 using LinearAlgebra, Mmap, NPZ, JSON3, Dates
@@ -106,14 +105,14 @@ function build_br_factors(
     atomic_npzwrite(destination, payload)
     return destination
 end
-"""Only the all-parity structural DVR. Figure 2 needs no bath factors or dynamics."""
+"""Only the all-parity structural DVR. Figure 1 needs no bath factors or dynamics."""
 function build_structural_basis(config::StudyConfig; output_root)
     paths = ensure_run_directories(run_paths(output_root))
     basis = compute_structural_basis(config)
     atomic_npzwrite(paths.structural_basis, basis_payload(config, basis; purpose = "structure"))
 end
 
-"""Solve only the dynamics sector, or reuse the structural solve requested by Figure 2."""
+"""Solve only the dynamics sector, or reuse the structural solve requested by Figure 1."""
 function build_dynamic_basis(config::StudyConfig; output_root, from_structure::Bool = false)
     paths = ensure_run_directories(run_paths(output_root))
     basis =
@@ -135,8 +134,8 @@ end
 
 function _allocate_quantum_output(basis::VibronicBasis, schedule::TimeSchedule, config::StudyConfig, kind)
     nstates = length(basis.energies)
-    # Coordinate and Wigner snapshots include the requested integer times. Figure 10 uses a regular
-    # cadence shared by the three methods.
+    # Coordinate and Wigner snapshots include the requested integer times. Figure 8 uses the
+    # same regular operator times for all three methods.
     operator_schedule = time_schedule(
         last(schedule.times_fs),
         config.dynamics.frame_spacing_fs,
@@ -157,10 +156,12 @@ function _allocate_quantum_output(basis::VibronicBasis, schedule::TimeSchedule, 
         im=open(io->Mmap.mmap(io, Array{Float64,3}, shape), joinpath(scratch, "imag.bin"), "w+")
     end
     # Record Wigner slices on the integration grid, including times between operator saves.
-    modes = Readout.wigner_modes(kind)
-    times = any(modes) ? getproperty(config.figures,Symbol(kind*"_snapshots_fs")) : Float64[]
+    views = Readout.wigner_views(kind)
+    snapshots = getproperty(config.figures,Symbol(kind*"_snapshots_fs"))
+    times = isempty(views) ? Float64[] :
+        Readout.wigner_times(Symbol(kind), snapshots, last(schedule.times_fs), views)
     wigner_frames = [findfirst(==(t), times) for t in schedule.times_fs]
-    wigner = Readout.wigner_readout(basis.x, basis.phi, basis.vectors, config, Symbol(kind), times, modes)
+    wigner = Readout.wigner_readout(basis.x, basis.phi, basis.vectors, config.model, times, views)
     return merge(
         (; wigner_frames, wigner),
         _allocate_quantum_fields(basis, schedule),
@@ -170,12 +171,7 @@ end
 
 function _record_quantum_matrix!(output, rho, frame, launch)
     snapshot = output.wigner_frames[frame]
-    if !isnothing(snapshot)
-        w = output.wigner
-        # Figures 4 and 8 use the full state. Figure 9 conditions on optical excitation.
-        w.sheets === nothing || (w.data["wigner_kernel"][:,:,snapshot] = ci_kernel(w.sheets,rho; launch))
-        w.angular === nothing || Readout.record_torsion!(w, rho, snapshot; launch)
-    end
+    isnothing(snapshot) || Readout.record_wigner!(output.wigner, rho, snapshot, launch)
     output.re===nothing && return
     frame = output.operator_frames[frame]
     frame == 0 && return
@@ -356,8 +352,8 @@ function run_fc_quantum(
     return destination
 end
 
-# Figure 7 shows the change from the stationary ground density and conditions the yield
-# on excitation. Figure 8 retains the ground contribution.
+# Figure 6 shows the change from the stationary ground density and conditions the yield
+# on excitation. Figure 7 retains the ground contribution.
 function _record_ground_quantum!(
     output,
     response,
@@ -521,14 +517,14 @@ function run_rad_quantum(
     return destination
 end
 
-"Write the Figure 2 renderer input NPZ from the structural basis."
+"Write the Figure 1 renderer input NPZ from the structural basis."
 function prepare_eigenstructure_plot_data(
     config::StudyConfig = paper_config();
     output_root::AbstractString = joinpath(PACKAGE_ROOT, "output"),
 )
     paths = ensure_run_directories(run_paths(output_root))
     source = paths.structural_basis
-    destination = joinpath(paths.derived_dir, "figure2_plot_data.npz")
+    destination = joinpath(paths.derived_dir, "figure1_plot_data.npz")
 
     basis = load_vibronic_basis(source)
 

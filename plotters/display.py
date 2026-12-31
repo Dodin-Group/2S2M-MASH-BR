@@ -83,19 +83,20 @@ class PositivePowerNorm(Normalize):
 
 
 class SignedPowerNorm(Normalize):
-    def __init__(self, vmax: float):
+    def __init__(self, vmax: float, *, gamma: float = DISPLAY_GAMMA):
         super().__init__(vmin=-float(vmax), vmax=float(vmax), clip=True)
+        self.gamma = gamma
 
     def __call__(self, value, clip=None):
         scaled = np.ma.clip(np.ma.asarray(value) / self.vmax, -1.0, 1.0)
         mapped = 0.5 + 0.5 * np.sign(scaled) * np.ma.power(
-            np.abs(scaled), DISPLAY_GAMMA
+            np.abs(scaled), self.gamma
         )
         return np.ma.masked_invalid(mapped)
 
     def inverse(self, value):
         centered = np.clip(2.0 * (np.asarray(value) - 0.5), -1.0, 1.0)
-        return self.vmax * np.sign(centered) * np.abs(centered) ** (1.0 / DISPLAY_GAMMA)
+        return self.vmax * np.sign(centered) * np.abs(centered) ** (1.0 / self.gamma)
 
 
 def display_density(density, state: int, signed: bool):

@@ -8,8 +8,8 @@ const GeometryBasics = CairoMakie.GeometryBasics
 
 const TARGET_MANUSCRIPT_PPI = parse(Float64, get(ENV, "MASH_BR_RASTER_PPI", "600"))
 # Scale CairoMakie's 96 ppi raster for the ratio of printed width to standalone width.
-const FIGURE2_MANUSCRIPT_SCALE = 192.0 / 1231.0
-const FIGURE2_RASTER_SCALE = TARGET_MANUSCRIPT_PPI * FIGURE2_MANUSCRIPT_SCALE / 96.0
+const FIGURE1_MANUSCRIPT_SCALE = 192.0 / 1231.0
+const FIGURE1_RASTER_SCALE = TARGET_MANUSCRIPT_PPI * FIGURE1_MANUSCRIPT_SCALE / 96.0
 
 CairoMakie.activate!()
 if isdefined(CairoMakie, :theme_latexfonts)
@@ -185,7 +185,7 @@ function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font
             interpolate = true,
             lowclip = neutral_white,
             highclip = cool_purple,
-            rasterize = FIGURE2_RASTER_SCALE,
+            rasterize = FIGURE1_RASTER_SCALE,
         )
         h0 = CairoMakie.mesh!(
             ax0,
@@ -196,7 +196,7 @@ function plot_panel_from_npz(npzpath; outpath, figsize = (4000, 2100), base_font
             interpolate = true,
             lowclip = neutral_white,
             highclip = deep_red,
-            rasterize = FIGURE2_RASTER_SCALE,
+            rasterize = FIGURE1_RASTER_SCALE,
         )
         push!(hm0, h0)
         push!(hm1, h1)
@@ -480,8 +480,8 @@ end
 
 root = get(ENV, "MASH_BR_RUN_ROOT", dirname(@__DIR__))
 derived = joinpath(root, "output/paper/derived")
-npzpath = joinpath(derived, "figure2_plot_data.npz")
+npzpath = joinpath(derived, "figure1_plot_data.npz")
 outdir = get(ENV, "FIGURE_OUTPUT_DIR", joinpath(root, "output/paper/figures"))
-outpath = joinpath(outdir, "fig2.pdf")
+outpath = joinpath(outdir, "fig1.pdf")
 
 plot_panel_from_npz(npzpath; outpath = outpath)

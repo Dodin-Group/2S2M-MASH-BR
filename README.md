@@ -1,14 +1,14 @@
 # 2S2M MASH-BR
 
-Code for comparing coordinate space wavepacket dynamics for the two-state, two-mode model of retinal photoisomerisation, obtained through Bloch-Redfield master equation approaches and through the mapping approach to surface hopping (MASH). The repository reproduces Figures 2–10 of the study:
+Code for comparing coordinate space wavepacket dynamics for the two-state, two-mode model of retinal photoisomerisation, obtained through Bloch-Redfield master equation approaches and through the mapping approach to surface hopping (MASH). The repository reproduces Figures 1 and 3–8 of the study:
 
-**Nonclassicality and noise-induced coherences in Coordinate-Resolved Vibronic Motion**
+**Nonclassicality and noise-induced coherences in coordinate-resolved vibronic motion**
 
 All numerical calculations in Julia, figures use CairoMakie and matplotlib.
 
 ## Installation
 
-Requires Julia 1.12, Python 3.10-3.12, and LaTeX with `dvipng` for figure labels. Figures 4, 5, 8 and 9 also use `pdftex` and Poppler’s `pdftoppm`.
+Requires Julia 1.12, Python 3.10-3.12, and LaTeX with `dvipng` for figure labels. Figures 4, 5 and 7 also use `pdftex` and Poppler’s `pdftoppm`.
 From this directory:
 
 ```sh
@@ -18,7 +18,7 @@ python3 -m venv .venv
 export PYTHON_EXE="$PWD/.venv/bin/python"
 ```
 
-For Figure 2 or the full paper run, also install its plotting dependencies:
+For Figure 1 or the full paper run, also install its plotting dependencies:
 
 ```sh
 julia --project=plotters -e 'using Pkg; Pkg.instantiate()'
@@ -26,8 +26,8 @@ julia --project=plotters -e 'using Pkg; Pkg.instantiate()'
 
 ## Requirements and Runtime
 
-The reference run used an 8-core M2 Mac with 24 GB RAM and `--threads 8`,
-took about 47 min 3 s and retained 7.29 GiB on disk.
+The reference run used an 8-core M2 Mac with 24 GB RAM and `--threads 8`.
+It took 39 min 26 s including startup and dependency checks (34 min 24 s for the timed stages).
 Allow about **51 GiB of free disk** for a fresh full paper run.
 
 Use `--dry-run` to see dependencies and a disk estimate for your selection. The full
@@ -41,7 +41,7 @@ The full paper run shares calculations between figures:
 ```text
 TwoStateTwoMode.jl
   |
-  +--> 2,578 DVR eigenstates --------------------------> Figure 2
+  +--> 2,578 DVR eigenstates --------------------------> Figure 1
   |      |
   |      `--> 856-state basis
   |             |
@@ -60,17 +60,16 @@ TwoStateTwoMode.jl
                                        and Yields            (MASH: inverse Wigner)
                                             |                         |
                                             v                         v
-                                      Figures 3 and 7         Operator Comparison
+                                      Figures 3 and 6         Operator Comparison
                                                                       |
                                                                       v
-                                                                   Figure 10
+                                                                   Figure 8
 
-Operator Increment Check --> OperatorAction.jl -----------> Figure 6
-Tuning-mode Wigner plots --> wigner_slice.jl -------------> Figures 4 and 8
-Torsional Wigner plots ---> torsion.jl ------------------> Figures 5 and 9
+Tuning-mode Wigner plots --> wigner_slice.jl -------------> Figure 4
+Torsional Wigner plots ---> torsion.jl ------------------> Figures 5 and 7
 ```
 
-MASH propagation does not use the DVR basis. Figure 6 uses precomputed vibronic projections, and is independent of the dynamics.
+MASH propagation does not use the DVR basis. MASH Wigner plots use direct trajectory bins.
 
 ## Reproducing Paper Figures
 
@@ -78,12 +77,12 @@ MASH propagation does not use the DVR basis. Figure 6 uses precomputed vibronic 
 julia --project=. run.jl
 ```
 
-On macOS, `./run.command` keeps the computer awake for the run. PDFs and PNGs named `fig2` through `fig10` are saved in `output/paper/figures/`.
+On macOS, `./run.command` keeps the computer awake for the run. PDFs and PNGs named `fig1` and `fig3` through `fig8` are saved in `output/paper/figures/`.
 Completed calculations are reused when their inputs match. Add `--fresh` to rerun.
 
 ## Data
 
-Paper data for Figures 2–10 are available on [Zenodo](https://doi.org/10.5281/zenodo.25187582).
+Paper data are available on [Zenodo](https://doi.org/10.5281/zenodo.25187582).
 
 ## Individual Figures
 
@@ -91,26 +90,24 @@ Each figure runs its required calculations automatically.
 
 | Figure | Calculation | Individual runner |
 |---|---|---|
-| 2 | Vibronic eigenstructure | [reproduce_figure2.jl](figures/reproduce_figure2.jl) |
+| 1 | Vibronic eigenstructure | [reproduce_figure1.jl](figures/reproduce_figure1.jl) |
 | 3 | FC coordinate densities and conditioned yield | [reproduce_figure3.jl](figures/reproduce_figure3.jl) |
 | 4 | FC tuning-mode Wigner distributions | [reproduce_figure4.jl](figures/reproduce_figure4.jl) |
 | 5 | FC torsional Wigner distributions at x = 0 | [reproduce_figure5.jl](figures/reproduce_figure5.jl) |
-| 6 | Vibronic preparation and source operators | [reproduce_figure6.jl](figures/reproduce_figure6.jl) |
-| 7 | Radiative coordinate response and conditioned yield | [reproduce_figure7.jl](figures/reproduce_figure7.jl) |
-| 8 | Radiative tuning-mode Wigner distributions | [reproduce_figure8.jl](figures/reproduce_figure8.jl) |
-| 9 | Excitation-conditioned torsional Wigner distributions at x = 0 | [reproduce_figure9.jl](figures/reproduce_figure9.jl) |
-| 10 | Pairwise vibronic operator distances | [reproduce_figure10.jl](figures/reproduce_figure10.jl) |
+| 6 | Radiative coordinate response and conditioned yield | [reproduce_figure6.jl](figures/reproduce_figure6.jl) |
+| 7 | Full-state radiative torsional Wigner distributions at x = 0 | [reproduce_figure7.jl](figures/reproduce_figure7.jl) |
+| 8 | Pairwise vibronic operator distances | [reproduce_figure8.jl](figures/reproduce_figure8.jl) |
 
 The coordinate and Wigner plots share the same snapshot times for each preparation.
-The defaults are 0, 20, 70 and 100 fs for FC (Figures 3–5) and 25, 50, 100 and 200 fs for incoherent excitation (Figures 7–9).
-To change them, specify four increasing integer times in fs. Figure 9 requires positive times.
+The defaults are 0, 20, 70 and 100 fs for FC (Figures 3–5) and 25, 50, 100 and 200 fs for incoherent excitation (Figures 6 and 7).
+To change them, specify four increasing integer times in fs.
 The simulation advances in 1 fs steps and saves operators every 2 fs by default.
 Snapshots at odd times such as 25 fs are evaluated directly.
 
 ```sh
 julia --project=. figures/reproduce_figure4.jl --snapshots 0,10,35,100
-julia --project=. figures/reproduce_figure9.jl --snapshots 2,25,75,150
-julia --project=. run.jl --figures 5,9 --fc-snapshots 0,10,35,100 --rad-snapshots 2,25,75,150
+julia --project=. figures/reproduce_figure7.jl --snapshots 2,25,75,150
+julia --project=. run.jl --figures 5,7 --fc-snapshots 0,10,35,100 --rad-snapshots 2,25,75,150
 ```
 
 Use `--end-fs` to set the final simulation time in femtoseconds, `--output PATH` for
@@ -126,8 +123,8 @@ reference M2. Use `--threads 8` to match the reference timing configuration.
 To plot saved results without repeating the calculations:
 
 ```sh
-julia --project=. plot.jl          # all nine numerical figures
-julia --project=. plot.jl 5 9      # both torsional Wigner figures
+julia --project=. plot.jl          # all seven numerical figures
+julia --project=. plot.jl 5 7      # both torsional Wigner figures
 julia --project=. plot.jl 4 --output runs/my_run
 ```
 
@@ -141,19 +138,15 @@ in `readout/`, and rendering in `plotters/`.
 Run numerical tests with `julia --project=. -e 'using Pkg; Pkg.test()'`.
 
 <details>
-<summary>SI Figure S4</summary>
+<summary>Optional figures</summary>
 
-S4 requires a separate 3 ps run. Generate the densities, export the six endpoints,
-then render them:
+Figure 2 requires pdfLaTeX with TikZ, `standalone` and Latin Modern. S4 requires a separate 3 ps run.
 
 ```sh
-julia --project=. run.jl --figures 3,7 --end-fs 3000 --output runs/s4
-MASH_BR_RUN_ROOT="$PWD/runs/s4" julia --project=. scripts/readout.jl \
-  endpoints "$PWD/runs/s4/output/endpoints"
-"$PYTHON_EXE" plotters/plot_s4.py \
-  --fc runs/s4/output/endpoints/fc_mash.npz runs/s4/output/endpoints/fc_br.npz runs/s4/output/endpoints/fc_sbr.npz \
-  --rad runs/s4/output/endpoints/rad_mash.npz runs/s4/output/endpoints/rad_psbr.npz runs/s4/output/endpoints/rad_sbr.npz \
-  --output-dir runs/s4/output/paper/figures
+julia --project=. run.jl --figure 2
+julia --project=. run.jl --figures S1,S2,S3 --output runs/si
+julia --project=. run.jl --figure S4 --output runs/s4
+julia --project=. run.jl --figures S5,S6,S7 --output runs/si
 ```
 
 </details>

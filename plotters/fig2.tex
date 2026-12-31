@@ -1,0 +1,49 @@
+\documentclass[tikz,border=2pt]{standalone}
+\usepackage{lmodern}
+\usetikzlibrary{arrows.meta,calc}
+\definecolor{classicalitygreen}{RGB}{30,91,82}
+
+\begin{document}
+\begin{tikzpicture}[
+  x=1mm,y=1mm,
+  box/.style={draw,rounded corners=.65pt,line width=.55pt,
+    align=center,inner xsep=1.7mm,inner ysep=.8mm,
+    minimum height=11.3mm,font=\fontsize{9.5}{11.1}\selectfont},
+  stroke/.style={line width=.65pt,line join=round},
+  arr/.style={stroke,-{Latex[length=1.8mm,width=1.35mm]}}
+]
+  \node[box,minimum width=32mm] (lvn) at (15,2)
+    {\textbf{Liouville--von Neumann}\\equation (LvN)};
+  \node[box,minimum width=39mm] (qcle) at (66,16)
+    {\textbf{Quantum--classical}\\\textbf{Liouville} equation (QCLE)};
+  \node[box,minimum width=39mm] (br) at (66,-8)
+    {\textbf{Bloch--Redfield}\\equation (BR)};
+
+  \node[box,minimum width=36mm] (mash) at (116,16)
+    {\textbf{Mapping approach to}\\\textbf{surface hopping} (MASH)};
+  \node[box,minimum width=27mm,anchor=west] (field) at
+    ($(mash.east)+(6.8,0)$) {\textbf{Semiclassical}\\light field};
+  \node at ($(mash.east)!.5!(field.west)$) {$+$};
+
+  \path let \p1=(mash.west),\p2=(field.east) in
+    node[box,minimum width=\x2-\x1] (psbr) at ({(\x1+\x2)/2},0mm)
+       {\textbf{Partial-secular} Bloch--Redfield (PSBR)}
+    node[box,minimum width=\x2-\x1] (sbr) at ({(\x1+\x2)/2},-16mm)
+       {\textbf{Secular} Bloch--Redfield (SBR)};
+
+  \coordinate (routes) at (40.2,2);
+  \draw[stroke] (lvn.east) -- (routes);
+  \draw[arr] (routes) |- (qcle.west);
+  \draw[arr] (routes) |- (br.west);
+  \draw[arr] (qcle.east) -- (mash.west);
+  \coordinate (secular) at ($(br.east)!.46!(br.east -| psbr.west)$);
+  \draw[stroke] (br.east) -- (secular);
+  \draw[arr] (secular) |- (psbr.west);
+  \draw[arr] (secular) |- (sbr.west);
+
+  \node[overlay,text=classicalitygreen,inner sep=0pt,
+        font=\fontsize{9.5}{11.1}\bfseries\selectfont]
+    at ($(qcle.south)!.5!(br.north)$) {emergence of classicality?};
+
+\end{tikzpicture}
+\end{document}

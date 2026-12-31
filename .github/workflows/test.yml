@@ -26,7 +26,7 @@ jobs:
       - name: Install rendering dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y texlive-latex-extra cm-super dvipng poppler-utils
+          sudo apt-get install -y texlive-latex-extra texlive-pictures lmodern cm-super dvipng poppler-utils
           python -m pip install -r requirements.txt
       - name: Instantiate and test
         run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'

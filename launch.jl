@@ -8,7 +8,7 @@ them. Molecular energies are in eV and the propagation uses hbar = 1.
 module Launch
 using LinearAlgebra, Random
 using ..TwoStateTwoMode:
-    TwoStateTwoModeParams, VibronicBasis, quantum_runtime, molecular_terms, wrapped_phi
+    TwoStateTwoModeParams, VibronicBasis, quantum_runtime, wrapped_phi
 using ..Settings: StudyConfig
 using ..Bath: MolecularBath
 using ..Bath.MASH: sample_spin, refresh!, diab_to_ad, initial_weights
@@ -97,7 +97,7 @@ This analytic preparation is DVR independent. Its x width differs from FC,
 while the harmonic torsional widths coincide.
 """
 function ground_widths(m)
-    # Use the lower-surface radiation width. Figure 6 derives it independently as a preparation check.
+    # Use the lower-surface radiation width. The electronic preparation below includes both baths.
     gap=m.E1-m.E0
     kx=m.omega_x-2m.lambda^2/gap
     kphi=m.W0/2
@@ -111,20 +111,17 @@ function ground_widths(m)
     )
 end
 
-# Mannouch and Kelly, SI Eq. (S4b). The bare adiabatic Bloch vector is
-# (sqrt(1-ΔP²), 0, -ΔP). Return it in the fixed diabatic frame.
-@inline function radiative_bloch(m, q)
-    k,d = molecular_terms(m,q)
-    r = hypot(k,d)
-    dp = m.mash_delta_p
-    u = sqrt(1-dp^2)
-    ((k*u-d*dp)/r, 0.0, (-d*u-k*dp)/r)
-end
+# Mannouch and Kelly, SI Eq. (S4b). The launch has Bloch vector (sqrt(1-ΔP²), 0, -ΔP) in the adiabatic
+# basis. S_z selects the active surface in the basis of the full Hamiltonian, phonons included, so the
+# vector is defined there and needs no rotation.
+@inline radiative_bloch(m) = (sqrt(1-m.mash_delta_p^2), 0.0, -m.mash_delta_p)
 
 """Fill traj with a radiative sample and return (w_pop,w_coh), advancing rng.
 
-Rotate the bare molecular preparation to the bath-dressed trajectory basis.
-The paper uses ΔP=1. Other values introduce an upper population before illumination.
+Harmonic molecular coordinates and thermal phonons are drawn independently. The electronic state is
+defined in the adiabatic basis of the complete draw, the basis in which S_z selects the surface.
+The paper uses ΔP=1, the lower state. By SI Eq. (S14) every upper start then has zero weight.
+Other values introduce an upper population before illumination.
 The harmonic Wigner preparation approximates the coupled vibronic ground state used by PSBR and SBR.
 The later paired optical gain/loss insertion is Bath.source_weights in bath.jl,
 called at the sampled source midpoint by scripts/mash_collect.jl.
@@ -136,8 +133,7 @@ function radiative_launch_mash!(traj, m::MolecularBath, rng)
     traj.q[2] = randn(rng)*g.qphi
     traj.p[2] = randn(rng)*g.pphi
     sample_bath_and_spin!(traj, m, rng)
-    bloch = diab_to_ad(radiative_bloch(m,traj.q), traj.diabatic_half_gap, traj.diabatic_coupling)
-    initial_weights(traj.spin, bloch)
+    initial_weights(traj.spin, radiative_bloch(m))
 end
 
 # Both preparations draw the nuclear and auxiliary variables in a fixed order for reproducible

@@ -1,7 +1,5 @@
-"""Evaluate both electronic components of the retained eigenvectors at the second CI."""
-function ci_vectors(x, phi, vectors, model)
-    # The second conical intersection is at 266.70 degrees for the paper parameters.
-    angle = 2pi - acos(1 - 2(model.E1-model.E0)/(model.W0+model.W1))
+"""Evaluate the two diabatic sheets at a fixed angle using the Fourier cardinal kernel."""
+function tuning_vectors(x, phi, vectors, angle)
     n = length(phi)
     # Evaluate the off-grid torsion with the Fourier cardinal kernel, retaining the Nyquist term.
     weights = map(phi) do node
@@ -13,12 +11,11 @@ function ci_vectors(x, phi, vectors, model)
     return [Matrix(sheets[:, a, :]) for a in 1:2]
 end
 
-function ci_kernel(sheets, rho; launch=nothing)
+function slice_kernel(sheets, rho; launch=nothing)
     # Evaluate both sides at the same fixed coordinate and trace out the two diabatic states.
     trace_rho = real(tr(rho))
     isfinite(trace_rho) && trace_rho > 0 || error("Cannot normalise the selected Wigner operator: trace = $trace_rho")
     # Evaluate the pure quantum launch from amplitudes before adding the propagated change.
-    # For MASH, contract the supplied sampled operator directly at every time.
     delta = isnothing(launch) ? rho : rho - launch.rho
     kernel = sum((v * delta) * v' for v in sheets)
     if !isnothing(launch)
@@ -32,7 +29,7 @@ end
 
 """Evaluate the forward sinc-DVR Wigner transform for a stack of tuning-coordinate kernels.
 The result is ordered (x, pₓ, snapshot). The electronic trace and torsional-momentum
-integral have already been taken in ci_kernel. Units use ħ = 1.
+integral have already been taken in slice_kernel. Units use ħ = 1.
 """
 function tuning_wigner(nodes, kernels, x, px)
     n = length(nodes)
@@ -66,43 +63,79 @@ function tuning_wigner(nodes, kernels, x, px)
     field
 end
 
-"""Transform saved kernels in MASH, BR/PSBR, SBR order for either Wigner view."""
-function prepare_wigner_plot(root, kind, out; torsion=false)
-    kind in ("fc","rad") || error("Unknown preparation: $kind")
-    paths = [joinpath(root, "mash", kind, "wigner.npz"),
-             quantum_files(joinpath(root, "paper/raw"), kind)...]
-    grid, key = torsion ? ("phi_grid","torsion_kernel") : ("x_grid","wigner_kernel")
-    snapshots = [npzread(path, [grid,"wigner_times_fs",key]) for path in paths]
-    nodes, times = vec(snapshots[1][grid]), vec(snapshots[1]["wigner_times_fs"])
-    nt, n = length(times), length(nodes)
-    nt == 4 && all(>(0),diff(times)) || error("Expected four increasing Wigner snapshot times")
-    for d in snapshots
-        vec(d[grid]) == nodes && vec(d["wigner_times_fs"]) == times ||
-            error("The Wigner grids or times disagree across methods")
-        size(d[key]) == (n,n,nt) || error("Invalid Wigner kernel dimensions")
+
+"""Evaluate the tuning DVR at x = 0. The torsional kernel retains the full state."""
+function torsion_vectors(x, phi, vectors)
+    dx = x[2]-x[1]
+    weights = sinc.(-x ./ dx) ./ sqrt(dx)
+    v = reshape(vectors, length(phi),length(x),2,:)
+    [dropdims(sum(v[:,:,a,:] .* weights'; dims=2); dims=2) for a in 1:2]
+end
+
+function wigner_readout(x, phi, vectors, model, times, views)
+    sheets = Dict{Symbol,Vector{Matrix{eltype(vectors)}}}()
+    data = Dict{String,Any}("wigner_times_fs"=>times)
+    for view in views
+        sheets[view] = view == :torsion ? torsion_vectors(x,phi,vectors) :
+            tuning_vectors(x,phi,vectors,view == :cis ? 0.0 : ci_angle(model))
+        n = size(first(sheets[view]),1)
+        data[string(view,"_kernel")] = zeros(ComplexF64,n,n,length(times))
     end
-    kernels = cat((d[key] for d in snapshots)...; dims=3)
+    (; sheets, data)
+end
+
+function record_wigner!(w, rho, i, launch)
+    for (view, sheets) in w.sheets
+        w.data[string(view,"_kernel")][:,:,i] = slice_kernel(sheets, rho; launch)
+    end
+end
+
+"""Combine native MASH bins with the quantum transforms on their own grids."""
+function prepare_wigner_plot(root, figure, out)
+    kind, view = WIGNER_VIEWS[figure]
+    path = joinpath(root, "mash", kind)
+    settings = TOML.parsefile(joinpath(path, "contract.toml"))["settings"]
+    times = settings["figures"][kind*"_snapshots_fs"]
+    if startswith(figure, "s")
+        times = wigner_times(Symbol(kind), times, settings["dynamics"][kind*"_end_fs"], (view,))
+    end
+    data = npzread(joinpath(path, "wigner.npz"))
+    saved = vec(data["wigner_times_fs"])
+    idx = [only(findall(==(t), saved)) for t in times]
+    payload = Dict{String,Any}("times_fs"=>times, "mash"=>data[string(view)][:,:,idx],
+                              "mash_trace"=>data["mash_trace"][idx], "mash_ntraj"=>data["mash_ntraj"])
+    torsion = view == :torsion
+    for key in (torsion ? ("mash_phi_deg","mash_x_width") :
+                          ("mash_x_edges","mash_px_edges","mash_phi_width_rad"))
+        payload[key] = data[key]
+    end
+    grid = torsion ? "phi_grid" : "x_grid"
+    key = string(view,"_kernel")
+    paths = quantum_files(joinpath(root,"paper/raw"), kind)
+    quantum = [npzread(file, [grid,"wigner_times_fs",key]) for file in paths]
+    nodes = vec(first(quantum)[grid])
+    for d in quantum
+        vec(d[grid]) == nodes && vec(d["wigner_times_fs"]) == saved ||
+            error("Inconsistent grids or times in $figure")
+    end
+    kernels = cat((d[key][:,:,idx] for d in quantum)...; dims=3)
     if torsion
-        # fc_torsion.npz and rad_torsion.npz store Wigner values in (p_phi, angle, time, method) order.
-        angles, p, field = torsional_wigner(nodes, kernels)
-        axes_data = Dict("phi_deg"=>angles, "p_phi"=>p)
-        name = "torsion"
+        angles, momenta, field = torsional_wigner(nodes, kernels)
+        payload["phi_deg"], payload["p_phi"] = angles, momenta
     else
         qmax, pmax = maximum(abs,nodes), pi/(nodes[2]-nodes[1])
         x = collect(range(-qmax,qmax; length=281))
         px = collect(range(-pmax,pmax; length=321))
         field = tuning_wigner(nodes,kernels,x,px)
-        axes_data = Dict("x"=>x, "px"=>px)
-        name = "wigner"
+        payload["x"], payload["px"] = x, px
     end
-    all(isfinite,field) || error("Nonfinite Wigner values for $kind")
-    field = reshape(field, size(field,1), size(field,2), nt, length(paths))
+    all(isfinite,field) && all(isfinite,payload["mash"]) || error("Nonfinite $figure values")
+    nt = length(times)
+    for (i,method) in enumerate(quantum_methods(kind))
+        payload[method] = field[:,:,(i-1)*nt+1:i*nt]
+    end
     mkpath(out)
-    path = joinpath(out,"$(kind)_$name.npz")
-    mktempdir(out) do tmp
-        file = joinpath(tmp,"snapshot.npz")
-        npzwrite(file,Dict(axes_data..., "times_fs"=>times, "wigner"=>field))
-        mv(file,path;force=true)
-    end
-    path
+    target = joinpath(out, figure*".npz")
+    npzwrite(target*".tmp.npz",payload)
+    mv(target*".tmp.npz",target; force=true)
 end

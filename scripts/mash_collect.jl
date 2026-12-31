@@ -36,12 +36,14 @@ with (x,phi,px,pphi,rho00,rho11,Re01,Im01), plus four loss components for :rad.
 Before radiation insertion the archive contains NaN sentinels. All stored weights
 are unnormalised ensemble contributions, not per-trajectory density operators.
 """
-function one_block(config, kind, dt_fs, nsteps, saved, count, first, seed, archive; launch_kind=kind, initial=nothing)
+function one_block(config, kind, dt_fs, nsteps, saved, count, first, seed, archive; bins=nothing)
     model=MolecularBath(config)
     traj=Workspace(model)
     dt=dt_fs/HBAR_EV_FS
     stepper=EventStepper(model, dt)
     halfstepper=kind==:rad ? EventStepper(model, dt/2) : nothing
+    # The radiation Wigner panels also need the same trajectory without light.
+    dark = kind == :rad && bins !== nothing ? Workspace(model) : nothing
     nf=length(saved)
     stages=kind==:fc ? 1 : 2
     stats=zeros(8, nf, stages, 2)
@@ -49,13 +51,13 @@ function one_block(config, kind, dt_fs, nsteps, saved, count, first, seed, archi
     for trajectory = first:(first+count-1)
         local_trajectory=trajectory-first+1
         rng=Xoshiro(seed+trajectory)
-        w_pop, w_coh=sample_launch!(traj, model, rng, launch_kind)
-        if !isnothing(initial)
-            # Save the launch in the same diabatic basis as every subsequent frame.
-            electronic = formal_components(traj, w_pop, w_coh)
-            phi = mod(traj.q[2]+pi/2, 2pi) - pi/2
-            initial[:, trajectory] .= (traj.q[1], phi, traj.p[1], traj.p[2], electronic...)
+        w_pop, w_coh=sample_launch!(traj, model, rng, kind)
+        # At ΔP=1 the upper hemisphere contributes exactly zero to every branch.
+        if iszero(w_pop) && iszero(w_coh)
+            archive[:,:,local_trajectory] .= NaN
+            continue
         end
+        dark_weight = w_pop
         event=kind==:fc ? -1 : source_bin(rng, nsteps)
         live=kind==:fc
         source_weight=1.0
@@ -64,6 +66,15 @@ function one_block(config, kind, dt_fs, nsteps, saved, count, first, seed, archi
         frame=1
         for step = 0:nsteps
             if frame<=nf && step==saved[frame]
+                if bins !== nothing && bins.frames[frame] != 0
+                    t = bins.frames[frame]
+                    background = kind == :rad && live ? dark : traj
+                    Readout.bin_wigner!(bins, background, t, dark_weight, 1)
+                    if kind == :rad && live
+                        response = source_weight * (w_pop - loss_w_pop)
+                        Readout.bin_wigner!(bins, traj, t, response, 2)
+                    end
+                end
                 if live
                     gain=source_weight .* formal_components(traj, w_pop, w_coh)
                     accumulate!(stats, frame, traj, gain, 1)
@@ -85,6 +96,15 @@ function one_block(config, kind, dt_fs, nsteps, saved, count, first, seed, archi
                 frame+=1
             end
             step==nsteps && break
+            if dark !== nothing && step >= event && step < last(bins.times)
+                if step == event
+                    copyto!(dark.q, traj.q)
+                    copyto!(dark.p, traj.p)
+                    dark.spin = traj.spin
+                    MASH.refresh!(dark, model)
+                end
+                event_step!(dark, model, stepper)
+            end
             if kind==:rad && step==event
                 # Insert the weak optical source at the selected midpoint. Gain and loss share one new
                 # full-sphere spin and keep the incoming nuclear coordinates and momenta. Sampling the
@@ -126,7 +146,7 @@ end
 """
 Bin selected archive frames into raw (00,11,Re01,Im01) coordinate sums.
 Returns a 4 x Nx x Nphi x Nframe array, before division by trajectory count and
-cell area. Figure 7 uses gain minus loss for the response. Figures 9 and 10(b) use gain alone.
+cell area. Figure 6 uses gain minus loss for the response.
 """
 function compact_snapshots(
     a::Array{Float64,3},
@@ -155,14 +175,12 @@ function compact_snapshots(
 end
 
 
-include("wigner_records.jl")
-
 """
 Propagate :fc or :rad in parallel 2000-trajectory batches using settings.toml.
 `ntraj` is a multiple of 2000 with at least two batches (for the standard error).
 Each trajectory has seed 20260913 + its one-based ID, independent of scheduling.
-Write densities, errors and yield moments to output/mash. The Wigner and operator
-readouts consume their compact trajectory records from output/temporary.
+Write densities, errors, yield moments and direct Wigner bins to output/mash.
+Only Figure 8 needs temporary trajectory records.
 """
 function collect_case(kind::Symbol, ntraj::Int)
     config = load_settings()
@@ -170,17 +188,13 @@ function collect_case(kind::Symbol, ntraj::Int)
     dt = Float64(dynamics["time_step_fs"])
     seed = 20260913
     batch = 2000
-    finish=Int(dynamics[string(kind)*"_end_fs"])::Int
-    snapshots=Float64.(vcat(figures[string(kind)*"_snapshots_fs"], finish))
+    finish=Int(dynamics[string(kind)*"_end_fs"])
+    snapshots=unique(vcat(figures[string(kind)*"_snapshots_fs"], finish))
     spacing=Int(dynamics["frame_spacing_fs"])
-    wigner_times = Int.(figures[string(kind)*"_snapshots_fs"])
-    modes = Readout.wigner_modes(kind)
-    wigner = any(modes)
+    views = Readout.wigner_views(kind)
     record_operators=get(ENV, "MASH_BR_OPERATORS", "1")=="1"
     regular=Int.(saved_times(finish, spacing))
     times=sort(unique(vcat(regular, Int.(snapshots))))
-    # Keep the continuous draws for the shared operator control only.
-    initial=(wigner || record_operators) ? Matrix{Float64}(undef,8,ntraj) : nothing
     nsteps = round(Int, finish/dt)
     saved = round.(Int, times ./ dt)
     snapshot_indices = Int[findfirst(==(t), times) for t in snapshots]
@@ -189,7 +203,7 @@ function collect_case(kind::Symbol, ntraj::Int)
     path=joinpath(RUN, "output/mash", string(kind))
     temp=joinpath(RUN, "output/temporary", string(kind))
     mkpath(path)
-    (record_operators || wigner) && mkpath(temp)
+    record_operators && mkpath(temp)
     files=[joinpath(temp, "frame_$(t).bin") for t in ftimes]
     frame_streams=[open(file, "w") for file in files]
     frame_locks=[ReentrantLock() for _ in ftimes]
@@ -215,7 +229,7 @@ function collect_case(kind::Symbol, ntraj::Int)
     )
     if kind == :rad
         contract["radiative_density"] = "midpoint insertion, gain minus loss"
-        contract["optical_gain_readout"] = "Figures 9 and 10(b) use gain on the excited block"
+        contract["optical_gain_readout"] = "Figure 8(b) uses gain on the excited block"
     end
     write_toml(joinpath(path, "contract.toml"), contract)
     nb=ntraj÷batch
@@ -228,59 +242,61 @@ function collect_case(kind::Symbol, ntraj::Int)
     record_counts=zeros(Int, length(ftimes))
     lk=ReentrantLock()
     completed=0
-    x0=Float64(grid["x_lo"])::Float64
-    phi0=Float64(grid["phi_lo"])::Float64
-    xmax=Float64(grid["x_hi"])::Float64
-    dx=(xmax-x0)/(nx-1)
+    x0, phi0 = grid["x_lo"], grid["phi_lo"]
+    dx = (grid["x_hi"]-x0)/(nx-1)
     dphi=2pi/nphi
-    wdir=wigner ? mktempdir(temp) : ""
+    workers = min(Threads.nthreads(), nb)
+    cfg = config_from_dict(config)
+    bins = isempty(views) ? nothing :
+        [Readout.DirectWigner(cfg, kind, times, views) for _ in 1:workers]
     started=time()
     try
         # Propagate trajectories independently within each batch and lock only shared output records
         # and ensemble sums.
-        Threads.@threads :dynamic for b = 1:nb
-            first=(b-1)*batch+1
+        Threads.@threads for worker in 1:workers
             a=Array{Float64}(undef, kind==:fc ? 8 : 12, length(times), batch)
-            s=one_block(config, kind, dt, nsteps, saved, batch, first, seed, a; initial)
-            h=compact_snapshots(a, snapshot_indices, kind==:rad, x0, phi0, dx, dphi, nx, nphi)
-            k=kind==:fc ? 1 : length(times)
-            tw=a[5,k,:]+a[6,k,:]
-            # Check the final live electronic weights and accumulated observables for nonfinite values
-            # before adding a batch.
-            all(isfinite, tw) && all(isfinite, s) && all(isfinite, h) || error("Nonfinite output")
-            record_operators && (tracew[first:(first+batch-1)].=tw)
-            for (i, f) in enumerate(fi)
-                # Figure 10(b) uses the MASH optical gain for its normalised excited-block comparison.
-                buffer=compact_records(a, first, f, config)
-                Base.lock(frame_locks[i]) do
-                    write(frame_streams[i], buffer)
-                    record_counts[i]+=length(buffer)÷4
+            local_bins = isnothing(bins) ? nothing : bins[worker]
+            for b in worker:workers:nb
+                first=(b-1)*batch+1
+                s=one_block(config, kind, dt, nsteps, saved, batch, first, seed, a; bins=local_bins)
+                h=compact_snapshots(a, snapshot_indices, kind==:rad, x0, phi0, dx, dphi, nx, nphi)
+                k=kind==:fc ? 1 : length(times)
+                tw = [isnan(a[1,k,j]) ? 0.0 : a[5,k,j]+a[6,k,j] for j in 1:batch]
+                # Check the final live electronic weights and accumulated observables for nonfinite values
+                # before adding a batch.
+                all(isfinite, tw) && all(isfinite, s) && all(isfinite, h) || error("Nonfinite output")
+                record_operators && (tracew[first:(first+batch-1)].=tw)
+                for (i, f) in enumerate(fi)
+                    # Figure 8(b) uses the MASH optical gain for its normalised excited-block comparison.
+                    buffer=compact_records(a, first, f, config)
+                    Base.lock(frame_locks[i]) do
+                        write(frame_streams[i], buffer)
+                        record_counts[i]+=length(buffer)÷4
+                    end
                 end
-            end
-            wigner && wigner_batch!(wdir, config, kind, modes, wigner_times, snapshot_indices[1:end-1], first, batch, seed, dt, a, tw, lk)
-            Base.lock(lk) do
-                histogram_sum.+=h
-                histogram_sumsq.+=h .^ 2
-                stats.+=s
-                completed+=1
-                if completed%100==0 || completed==nb
-                    println(
-                        kind,
-                        " ",
-                        completed,
-                        "/",
-                        nb,
-                        " batches; ",
-                        round(time()-started; digits = 1),
-                        " s",
-                    )
-                    flush(stdout)
+                Base.lock(lk) do
+                    histogram_sum.+=h
+                    histogram_sumsq.+=h .^ 2
+                    stats.+=s
+                    completed+=1
+                    if completed%100==0 || completed==nb
+                        println(
+                            kind,
+                            " ",
+                            completed,
+                            "/",
+                            nb,
+                            " batches; ",
+                            round(time()-started; digits = 1),
+                            " s",
+                        )
+                        flush(stdout)
+                    end
                 end
             end
         end
         foreach(close, frame_streams)
         record_operators && write_array(joinpath(temp, "trace_weights.bin"), tracew)
-        record_operators && write_array(joinpath(temp,"launch.bin"), initial)
         area=dx*dphi
         density=histogram_sum ./ (ntraj*area)
         # Remove negative roundoff in the batch variance before taking the sampling standard error.
@@ -296,19 +312,17 @@ function collect_case(kind::Symbol, ntraj::Int)
             "density_shape"=>collect(size(density)),
             "stats_shape"=>collect(size(stats)),
             "record_counts"=>record_counts,
-            "temporary_bytes"=>sum(filesize, files; init = 0)+8length(tracew)+
-                (record_operators ? sizeof(initial) : 0),
+            "temporary_bytes"=>sum(filesize, files; init = 0)+8length(tracew),
         )
-        if wigner
-            BLAS.set_num_threads(Threads.nthreads())
-            finish_wigner(wdir, config, kind, modes, wigner_times, ntraj, joinpath(path,"wigner.npz"),initial)
+        if bins !== nothing
+            file = joinpath(path, "wigner.npz")
+            npzwrite(file*".tmp.npz", Readout.wigner_payload(bins, ntraj))
+            mv(file*".tmp.npz", file; force=true)
         end
         write_toml(joinpath(path, "result.toml"), result)
         println("COMPLETE ", kind, " ", round(result["wall_compute_s"]; digits = 2), " s")
     finally
         foreach(io->isopen(io) && close(io), frame_streams)
-        # Remove the temporary phase-space records. The saved Wigner kernels live outside wdir.
-        wigner && rm(wdir;recursive=true,force=true)
     end
 end
 

@@ -95,8 +95,7 @@ function group_midpoints(frame::CollectedFrame, g)
     end
     offsets = vcat(1, 1 .+ cumsum(counts))
     valid = offsets[end] - 1
-    # The inverse kernel divides by the number of in-domain records. An empty record set has no
-    # standalone kernel.
+    # A completely empty frame cannot be trace-normalised for the comparison.
     valid > 0 || error("No valid trajectory records")
     order = Vector{Int32}(undef, valid)
     cursors = copy(offsets[1:(end-1)])
@@ -172,7 +171,7 @@ end
 
 """
 Reconstruct a Hermitian complete vibronic quasi-density from one compact MASH frame.
-Uses the binned inverse-Wigner transform and 1/Nvalid nuclear normalisation.
+The denominator counts all launches, including zero-weight and out-of-grid draws.
 Does not trace-normalise, remove the ground state or enforce positivity.
 Returns a new ComplexF64 matrix. All reader scratch buffers are overwritten.
 """
@@ -180,9 +179,7 @@ function reconstruct!(reader::BinnedReadout, frame::CollectedFrame)
     g = reader.grid
     order, counts, offsets = group_midpoints(frame, g)
     occupied = findall(!iszero, counts)
-    valid = length(order)
     rho = zeros(ComplexF64, size(reader.projected))
-    valid > 0 || error("No valid trajectory records")
     for component = 1:3
         fill!(reader.kernel, 0)
         for lo = 1:g.batch_q:length(occupied)
@@ -194,5 +191,5 @@ function reconstruct!(reader::BinnedReadout, frame::CollectedFrame)
         block = project!(reader, component)
         rho .+= component < 3 ? block : block + block'
     end
-    (rho+rho')/(2valid)
+    (rho+rho')/(2length(frame.traces))
 end

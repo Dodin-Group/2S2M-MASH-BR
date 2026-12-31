@@ -209,39 +209,6 @@ function factorized_operators(factors::BRFactorCache)
 end
 
 
-"""Independent phonon coupling projections for the fixed operator-action input.
-phi_points contains the cis-centred angles, and psi1 is the S1 eigenvector block.
-"""
-function operator_reference_phonons(psi1, x_points, phi_points)
-    Aops = [Matrix(psi1'*(psi1 .* weights)) for weights in (x_points, 1 .- cos.(phi_points))]
-    for A in Aops
-        A .= (A .+ A')/2
-    end
-    Aops
-end
-
-"""One-sided phonon action on a ket, directly from the oscillator spectrum.
-
-Independent of Bplus and cached Pollard--Friesner blocks. The result is in eV.
-The operator-action check divides by hbar to obtain its per-fs increment.
-"""
-function phonon_action_ket(A, energies, bath, ket)
-    result = zeros(ComplexF64, length(ket))
-    for j in eachindex(ket), i in eachindex(ket)
-        delta = energies[i]-energies[j]
-        if iszero(delta)
-            # At a vanishing Bohr frequency the thermal Ohmic weight tends to eta/beta.
-            gamma = bath.eta/bath.beta
-        else
-            w = abs(delta)
-            n = 1/expm1(bath.beta*w)
-            gamma = bath.eta*w*exp(-w/bath.omega_c)*(delta>0 ? n : n+1)
-        end
-        result[i] += A[i, j]*gamma*ket[j]
-    end
-    result
-end
-
 # MASH represents the two phonon continua by explicit harmonic modes. These forces enter ordinary
 # propagation and the crossing calculation; launch.jl samples their thermal Wigner distribution.
 
@@ -841,8 +808,7 @@ end
 
 
 # MASH averages the classical Gaussian white-noise field analytically. To first order in intensity the
-# midpoint insertion supplies signed gain and loss on one subsequent path. Figure 6 integrates its
-# initial spin weights analytically.
+# midpoint insertion supplies signed gain and loss on one subsequent path.
 
 """Local excitation rate k_rad(R), in fs^-1.
 
@@ -891,72 +857,6 @@ function source_weights(traj, m, w_pop, w_coh, newspin)
     (gain_w_pop, gain_w_coh, loss_w_pop, loss_w_coh)
 end
 
-function figure6_polynomial_product(a, b)
-    result = Dict{Tuple{Int,Int},Float64}()
-    for ((p, m), x) in a, ((q, n), y) in b
-        key = (p+q, m+n)
-        result[key] = get(result, key, 0.0)+x*y
-    end
-    result
-end
-
-"""Coefficients of k(R)^3 and k(R)^2 d(R), where the traceless electronic Hamiltonian is k sigma_z+d sigma_x."""
-function figure6_source_polynomials(model)
-    w = (model["W0"]+model["W1"])/4
-    k = Dict(
-        (0, 0)=>(model["E0"]-model["E1"])/2+w,
-        (0, 1)=>-w/2,
-        (0, -1)=>-w/2,
-        (1, 0)=>-model["kappa"]/2,
-    )
-    k2 = figure6_polynomial_product(k, k)
-    figure6_polynomial_product(k2, k), figure6_polynomial_product(k2, Dict((1, 0)=>model["lambda"]))
-end
-
-"""Einstein prefactor: rate*(P_plus-P_minus)=C*k^2*(k sigma_z+d sigma_x)."""
-function figure6_source_prefactor(r)
-    # The local gap is 2r, with r²=k²+d². Combining the cubic Einstein rate, dipole factor and
-    # adiabatic projectors leaves C k²(k sigma_z+d sigma_x) in inverse femtoseconds.
-    mu = r["dipole_debye"]*DEBYE_C_M
-    8r["intensity_scale"] * r["photon_occupation"] * mu^2 * (ELEMENTARY_CHARGE_C/HBAR_J_S)^3 /
-    (3pi*EPS0_SI*HBAR_J_S*SPEED_OF_LIGHT^3)*1e-15
-end
-
-"""Weyl midpoint monomials expressed as outer products of primitive kets."""
-function figure6_add_midpoint!(C, polynomial, lookup, left, right, scale)
-    # Expand the midpoint powers and torsional Fourier factors into left and right kets. Conjugating
-    # the right ket reverses m. The k³ and k²d terms need only p+|m|<=3 in the cis-centred harmonic
-    # packet.
-    for ((p, m), value) in polynomial, j = 0:p
-        a, b = lookup[(left, j, m)], lookup[(right, p-j, -m)]
-        C[a, b] += scale*value*binomial(p, j)/2.0^p
-    end
-    C
-end
-
-"""Return primitive-ket coefficients for the independent MASH source per fs.
-Exact initial/insertion spin averages give the local gain-minus-loss kernel.
-No trajectory propagation, spin sampling or stored MASH operator is used here.
-"""
-function figure6_mannouch_source(data, configuration)
-    # Analytically average the same MASH preparation weights over the sphere. Report any trace
-    # residual after finite projection without renormalising the source.
-    names = split(String(copy(data["ket_names"])), '\n')
-    C = zeros(ComplexF64, length(names), length(names))
-    lookup = Dict(
-        (s, p, m)=>i for (i, name) in enumerate(names) for s = 0:1 for
-        (p, m) in zip(data["mash_powers"], data["mash_harmonics"]) if name == "mash_$(s)_$(p)_$(m)"
-    )
-    diagonal, offdiagonal = figure6_source_polynomials(configuration["model"])
-    scale = figure6_source_prefactor(configuration["radiation"])
-    figure6_add_midpoint!(C, diagonal, lookup, 0, 0, scale)
-    figure6_add_midpoint!(C, diagonal, lookup, 1, 1, -scale)
-    figure6_add_midpoint!(C, offdiagonal, lookup, 0, 1, scale)
-    figure6_add_midpoint!(C, offdiagonal, lookup, 1, 0, scale)
-    C
-end
-
-
 export BRFactorCache,
     br_factor_payload,
     continuum_phonon_config,
@@ -966,8 +866,5 @@ export BRFactorCache,
     radiative_metadata,
     MolecularBath,
     radiation_rate,
-    source_weights,
-    figure6_mannouch_source,
-    operator_reference_phonons,
-    phonon_action_ket
+    source_weights
 end

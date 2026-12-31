@@ -1,7 +1,8 @@
-"""Figure S4 uses the same coordinate readout as Figures 3 and 7."""
+"""Figure S4 uses the same coordinate readout as Figures 3 and 6."""
 
 from pathlib import Path
 import argparse
+import os
 
 from dynamics import density_colorbar, plot_density_axis, setup_style
 from display import coordinate_limits
@@ -123,17 +124,21 @@ def load_final(path, key):
 
 
 def main():
+    root = Path(os.environ.get("MASH_BR_RUN_ROOT", Path(__file__).resolve().parents[1]))
+    endpoints = root / "output/endpoints"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--fc", type=Path, nargs=3, required=True, metavar=("MASH", "BR", "SBR")
+        "--fc", type=Path, nargs=3, metavar=("MASH", "BR", "SBR"),
+        default=[endpoints / f"fc_{key}.npz" for key in ("mash", "br", "sbr")]
     )
     parser.add_argument(
-        "--rad", type=Path, nargs=3, required=True, metavar=("MASH", "PSBR", "SBR")
+        "--rad", type=Path, nargs=3, metavar=("MASH", "PSBR", "SBR"),
+        default=[endpoints / f"rad_{key}.npz" for key in ("mash", "psbr", "sbr")]
     )
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "output/paper/figures",
+        default=Path(os.environ.get("FIGURE_OUTPUT_DIR", root / "output/paper/figures")),
     )
     args = parser.parse_args()
     fc = {method: load_final(path, "rho_2d") for method, path in zip(("MASH", "BR", "SBR"), args.fc)}

@@ -1,4 +1,4 @@
-# Evaluate Figure 10 distances on Hermitian, trace-one copies of the operators. Radially contract only
+# Evaluate Figure 8 distances on Hermitian, trace-one copies of the operators. Radially contract only
 # when the purity exceeds one.
 const NUMERICAL_TOLERANCE = 2e-10
 
@@ -12,11 +12,7 @@ function hermitize_and_normalize(matrix)
 end
 
 """Real Hilbert-Schmidt inner product. Inputs here are Hermitian operators."""
-function hs_inner(a, b)
-    value = dot(a, b)
-
-    real(value)
-end
+hs_inner(a, b) = real(dot(a, b))
 
 """
 Apply radial contraction toward the maximally mixed Hermitian, trace-one matrix.
@@ -39,7 +35,6 @@ function radial_bn(operator)
             corrected[i, i] += (1-scale)*minimum
         end
         corrected_purity = hs_inner(corrected, corrected)
-
     end
     corrected,
     Dict("raw_purity"=>purity, "B_N_radial_scale"=>scale, "corrected_purity"=>corrected_purity)

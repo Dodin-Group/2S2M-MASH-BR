@@ -1,4 +1,4 @@
-# Run the selected manuscript figures, or all nine with the paper settings.
+# By default, reproduce the seven numerical figures in the main text.
 using MashBR.PaperWorkflow: main
 
 if abspath(PROGRAM_FILE) == @__FILE__

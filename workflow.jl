@@ -1,14 +1,21 @@
 module PaperWorkflow
 using Dates, JSON3, SHA, TOML
 using ..Settings
-using ..Readout: FIGURE10_STEM
-using NPZ, LinearAlgebra, InteractiveUtils
+using ..Readout: FIGURE8_STEM, WIGNER_VIEWS
+using LinearAlgebra, InteractiveUtils
 export main, make_plan, parse_options
 const BASE = @__DIR__
-const WIGNER_VIEWS = Dict(
-    4 => ("fc", "wigner"), 5 => ("fc", "torsion"),
-    8 => ("rad", "wigner"), 9 => ("rad", "torsion"),
-)
+const MAIN = ["fig$i" for i in 1:8]
+const SUPPLEMENT = ["s$i" for i in 1:7]
+const DEFAULT_FIGURES = filter(!=("fig2"), MAIN)  # Figure 2 is a schematic.
+const SNAPSHOTS = Dict("fc"=>("fig3","fig4","fig5","s5"), "rad"=>("fig6","fig7","s6","s7"))
+
+function figure_id(arg)
+    name = lowercase(strip(string(arg)))
+    id = startswith(name, "s") || startswith(name, "fig") ? name : "fig"*name
+    id in MAIN || id in SUPPLEMENT || error("Expected a figure from 1–8 or S1–S7, got $arg")
+    String(id)
+end
 
 struct Stage
     name::String
@@ -20,7 +27,7 @@ end
 
 struct Plan
     settings::Dict{String,Any}
-    figures::Vector{Int}
+    figures::Vector{String}
     root::String
     operators::Bool
     fresh::Bool
@@ -44,29 +51,23 @@ function source_hashes()
     paths = ["Project.toml", "Manifest.toml", "requirements.txt",
              "plotters/Project.toml", "plotters/Manifest.toml"]
     append!(paths, filter(f -> endswith(f, ".jl"), readdir(BASE)))
-    for folder in ("src", "quantum", "mash", "readout", "scripts", "figures")
+    for folder in ("src", "quantum", "mash", "readout", "scripts", "supplement")
         for (root, _, files) in walkdir(joinpath(BASE, folder)), file in files
             endswith(file, ".jl") && push!(paths, relpath(joinpath(root, file), BASE))
         end
     end
     sources = Dict(path => source_hash(path) for path in paths)
     plots = copy(sources)
-    for file in readdir(joinpath(BASE, "plotters"))
-        if endswith(file, ".py") || endswith(file, ".jl")
-            path = joinpath("plotters", file)
+    for dir in ("plotters","supplement"), file in readdir(joinpath(BASE,dir))
+        if splitext(file)[2] in (".py",".jl",".tex",".csv")
+            path = joinpath(dir, file)
             plots[path] = source_hash(path)
         end
     end
     return sources, plots
 end
 
-function paper_settings()
-    file = joinpath(BASE, "readout/data/figure6_reference.npz")
-    settings=TOML.parse(String(vec(npzread(file, ["model_toml"])["model_toml"])))
-    # Figure 6 uses the lower adiabatic preparation.
-    get!(settings["radiation"], "mash_delta_p", 1.0)
-    settings
-end
+paper_settings() = load_settings(joinpath(BASE, "settings.toml"))
 
 function is_paper_settings(settings, reference = paper_settings())
     candidate = deepcopy(settings)
@@ -89,14 +90,10 @@ function stage!(
     dependencies = String[],
     settings = Dict(),
     rendering = false,
-    extra_source = nothing,
     operators = false,
 )
     haskey(p.signatures, name) && return
     sources = rendering ? p.plot_sources : p.sources
-    if extra_source !== nothing
-        sources = merge(sources, Dict(extra_source => source_hash(extra_source)))
-    end
     signature = digest(
         Dict(
             "settings" => settings,
@@ -123,10 +120,10 @@ function need_structure!(p)
     )
 end
 
-"""Build the dynamics basis once, reusing Figure 2's larger solve when requested."""
+"""Build the dynamics basis once, reusing Figure 1's larger solve when requested."""
 function need_dynamics_basis!(p)
     s=p.settings
-    from_structure=2 in p.figures
+    from_structure="fig1" in p.figures
     from_structure && need_structure!(p)
     mode=from_structure ? "dynamics-from-structure" : "dynamics"
     # Direct and structural-basis routes select the same positive-parity subspace to eigensolver
@@ -166,24 +163,23 @@ function operator_products(p, kind)
     paths=String[]
     for (i, t) in enumerate(case_times(p, kind))
         kind=="rad" && t==0 && continue
-        push!(paths, data(p, "paper/derived/figure10_records/$kind/frame_$(lpad(i-1,3,'0')).json"))
+        push!(paths, data(p, "paper/derived/figure8_records/$kind/frame_$(lpad(i-1,3,'0')).json"))
         push!(paths, data(p, "paper/raw/$(kind)_mash_operators/rho_$(lpad(Int(t),3,'0'))fs.npy"))
     end
     paths
 end
 
-view_requested(p, kind, view) = any(n -> get(WIGNER_VIEWS, n, nothing) == (kind, view), p.figures)
-tuning_requested(p, kind) = view_requested(p, kind, "wigner")
-torsion_requested(p, kind) = view_requested(p, kind, "torsion")
-wigner_requested(p, kind) = tuning_requested(p, kind) || torsion_requested(p, kind)
+function requested_views(p, kind)
+    [string(WIGNER_VIEWS[id][2]) for id in p.figures
+     if haskey(WIGNER_VIEWS, id) && first(WIGNER_VIEWS[id]) == kind]
+end
 
 function case_settings(p, kind)
     s=p.settings
     d=s["dynamics"]
     numerical=Dict(
         "time_step_fs"=>d["time_step_fs"],
-        "wigner"=>tuning_requested(p, kind),
-        "torsion"=>torsion_requested(p, kind),
+        "wigner"=>requested_views(p, kind),
         "times"=>case_times(p, kind),
         "snapshots"=>s["figures"][kind*"_snapshots_fs"],
     )
@@ -191,7 +187,7 @@ function case_settings(p, kind)
     numerical
 end
 
-"""Propagate BR and SBR for FC, or PSBR and SBR under irradiation. Archive operators only for Figure 10."""
+"""Propagate BR and SBR for FC, or PSBR and SBR under irradiation. Archive operators only for Figure 8."""
 function need_quantum!(p, kind)
     stage!(
         p,
@@ -204,10 +200,10 @@ function need_quantum!(p, kind)
     )
 end
 
-"""Collect MASH densities and yields, plus phase-space records for Figures 4, 5, 8, 9 or 10."""
+"""Collect MASH coordinates, yields and direct bins without a vibronic basis."""
 function need_mash!(p, kind)
     s=p.settings
-    wigner=wigner_requested(p, kind)
+    wigner=!isempty(requested_views(p, kind))
     products=[data(p, "mash/$kind/$f") for f in ("contract.toml", "result.toml", "density.bin", "density_se.bin", "stats.bin")]
     wigner && push!(products, data(p, "mash/$kind/wigner.npz"))
     stage!(
@@ -215,14 +211,12 @@ function need_mash!(p, kind)
         kind*"_mash",
         julia(p, "scripts/mash_collect.jl", kind, s["run"]["trajectories"]),
         products;
-        dependencies = wigner ? ["dynamics"] : String[],
         settings = Dict(
             "model"=>s["model"],
             "phonon"=>s["phonon"],
             "radiation"=>kind=="rad" ? s["radiation"] : Dict(),
             "grid"=>s["grid"],
             "schedule"=>case_settings(p, kind),
-            "snapshots"=>s["figures"][kind*"_snapshots_fs"],
             "trajectories"=>s["run"]["trajectories"],
         ),
         operators = p.operators,
@@ -251,60 +245,74 @@ function need_preparation!(p, kind)
 end
 
 """Use the same renderer for a new calculation and for plot.jl."""
-function plot_command(number, output; threads = nothing)
-    if number == 2
+function plot_command(id; threads = nothing)
+    if id == "fig1"
         project = joinpath(BASE, "plotters")
         options = isnothing(threads) ? String[] : ["--threads=$threads"]
-        return `$(Base.julia_cmd()) --project=$project $options plotters/plot_figure2.jl`
-    elseif haskey(WIGNER_VIEWS, number)
-        kind, view = WIGNER_VIEWS[number]
-        return python("plotters/$view.py", kind)
-    elseif number == 10
-        metric = joinpath(output, "$(FIGURE10_STEM)_data.npz")
-        return python("plotters/plot_figure10.py", "--payload", metric, "--output-dir", output)
+        return `$(Base.julia_cmd()) --project=$project $options plotters/plot_figure1.jl`
+    elseif haskey(WIGNER_VIEWS,id)
+        return python("plotters/wigner.py", replace(id,"fig"=>""))
+    elseif id == "s4"
+        return python("plotters/plot_s4.py")
+    elseif id in SUPPLEMENT
+        return python("supplement/plot_$id.py")
     end
-    python("plotters/plot_figure$number.py")
+    python("plotters/plot_figure$(last(id)).py")
 end
 
-function render_figure!(p, number)
-    output = data(p, "paper/figures")
-    stage!(
-        p,
-        "render_fig$number",
-        plot_command(number, output; threads = p.settings["run"]["threads"]),
-        [joinpath(output, "fig$number.$ext") for ext in ("pdf", "png")];
-        dependencies = ["render_fig$(number)_data"],
-        rendering = true,
-        extra_source = haskey(WIGNER_VIEWS, number) ? "plotters/wigner_palette.csv" : nothing,
-    )
+function figure_data!(p, id, cmd, products, dependencies; settings=Dict())
+    name = id*"_data"
+    stage!(p, name, cmd, products; dependencies, settings)
+    [name]
 end
 
-function snapshot_figure!(p, number, kind, stem; readout = kind)
+"""Declare numerical dependencies once, even when multiple views share a trajectory."""
+function inputs!(p, id)
+    if id == "fig1"
+        need_structure!(p)
+        return figure_data!(p,id,julia(p,"scripts/run_quantum.jl","eigenstructure"),
+                            [data(p,"paper/derived/figure1_plot_data.npz")], ["structure"])
+    elseif id == "fig2"
+        return String[]  # TikZ schematic
+    elseif id in ("s1","s2","s3")
+        return figure_data!(p,id,julia(p,"supplement/$id.jl"),
+                            [data(p,"paper/derived/$id.npz")],String[]; settings=p.settings)
+    elseif id in ("fig8","s4")
+        for kind in ("fc","rad")
+            need_preparation!(p,kind)
+        end
+        if id == "s4"
+            names = ("fc_mash","fc_br","fc_sbr","rad_mash","rad_psbr","rad_sbr")
+            out = data(p, "endpoints")
+            return figure_data!(p,id,julia(p,"scripts/readout.jl","endpoints",out),
+                                [joinpath(out,"$name.npz") for name in names],
+                                ["fc_quantum","fc_mash","rad_quantum","rad_mash"])
+        end
+        return figure_data!(p,id,julia(p,"scripts/readout.jl","operator-distances"),
+                            [data(p,"paper/figures/$(FIGURE8_STEM)_data.$ext") for ext in ("npz","tsv")],
+                            ["fc_readout","rad_readout"])
+    end
+    kind = id in SNAPSHOTS["fc"] ? "fc" : "rad"
     need_preparation!(p, kind)
-    stage!(
-        p,
-        "render_fig$(number)_data",
-        julia(p, "scripts/readout.jl", readout),
-        [data(p, "paper/figures/$stem.npz")];
-        dependencies = ["$(kind)_quantum", "$(kind)_mash"],
-    )
-    render_figure!(p, number)
-end
-
-function wigner_figure!(p, number)
-    kind, view = WIGNER_VIEWS[number]
-    snapshot_figure!(p, number, kind, "$(kind)_$view"; readout = "$view-$kind")
-end
-
-for number = 2:10
-    include("figures/reproduce_figure$number.jl")
+    if haskey(WIGNER_VIEWS,id)
+        readout, stem = id, id
+    else
+        readout = kind
+        stem = kind=="fc" ? "figure3_fc_dynamics" : "figure6_radiation"
+    end
+    figure_data!(p,id,julia(p,"scripts/readout.jl",readout),[data(p,"paper/figures/$stem.npz")],
+                 [kind*"_quantum",kind*"_mash"])
 end
 
 function make_plan(settings, figures, root; fresh = false)
-    p = Plan(settings, sort(unique(figures)), abspath(root), 10 in figures, fresh,
+    ids = sort!(unique(figure_id.(figures)))
+    p = Plan(settings, ids, abspath(root), "fig8" in ids, fresh,
              Stage[], Dict(), source_hashes()...)
-    for n in p.figures
-        getfield(@__MODULE__, Symbol("figure", n, "!"))(p)
+    output = data(p,"paper/figures")
+    for id in ids
+        dependencies = inputs!(p,id)
+        stage!(p, "render_$id", plot_command(id; threads=settings["run"]["threads"]),
+               [joinpath(output,"$id.$ext") for ext in ("pdf","png")]; dependencies, rendering=true)
     end
     p
 end
@@ -328,7 +336,6 @@ function reusable(p, s)
             kind=="rad" && (times=times[2:end])
             all(t->isfile(data(p, "temporary/$kind/frame_$(Int(t)).bin")), times) || return false
             isfile(data(p, "temporary/$kind/trace_weights.bin")) || return false
-            isfile(data(p,"temporary/$kind/launch.bin")) || return false
         end
     end
     true
@@ -356,19 +363,10 @@ function storage_estimate(p)
             peak=max(peak, persistent+bytes)
         elseif endswith(s.name, "_mash") && p.operators
             f=length(case_times(p, first(split(s.name, '_'))))
-            launch=64nt
-            peak=max(peak, persistent+32.0nt*f+8nt+16.0n^2*f+launch)
+            peak=max(peak, persistent+32.0nt*f+8nt+16.0n^2*f)
         elseif endswith(s.name, "_readout")
             persistent+=16.0n^2*length(case_times(p, first(split(s.name, '_'))))
         end
-    end
-    # Allow 32 bytes per in-domain trajectory per selected time for each Wigner branch.
-    for kind in ("fc", "rad")
-        wigner_requested(p, kind) || continue
-        any(s -> s.name == kind * "_mash", pending) || continue
-        copies = kind == "fc" ? 1 : 2 * tuning_requested(p, kind) + torsion_requested(p, kind)
-        times = p.settings["figures"][kind*"_snapshots_fs"]
-        peak += nt * copies * (32.0length(times)+8)
     end
     max(peak, persistent)+2.0^30
 end
@@ -380,7 +378,7 @@ function write_comparison(p)
             "end_time_fs"=>last(case_times(p, kind)),
         ) for kind in ("fc", "rad")
     )
-    open(io->JSON3.pretty(io, comparison), audit(p, "figure10_config.json"), "w")
+    open(io->JSON3.pretty(io, comparison), audit(p, "figure8_config.json"), "w")
 end
 
 function execute(p; dry = false)
@@ -414,10 +412,8 @@ function execute(p; dry = false)
         environment=Dict(
             "MASH_BR_SETTINGS"=>settings_path,
             "MASH_BR_RUN_ROOT"=>p.root,
-            "MASH_BR_WIGNER_FC"=>string(Int(tuning_requested(p, "fc"))),
-            "MASH_BR_WIGNER_RAD"=>string(Int(tuning_requested(p, "rad"))),
-            "MASH_BR_TORSION_FC"=>string(Int(torsion_requested(p, "fc"))),
-            "MASH_BR_TORSION_RAD"=>string(Int(torsion_requested(p, "rad"))),
+            "MASH_BR_WIGNER_FC"=>join(requested_views(p,"fc"), ","),
+            "MASH_BR_WIGNER_RAD"=>join(requested_views(p,"rad"), ","),
             "MASH_BR_OPERATORS"=>p.operators ? "1" : "0",
             "JULIA_NUM_THREADS"=>string(p.settings["run"]["threads"]),
             "OPENBLAS_NUM_THREADS"=>string(p.settings["run"]["threads"]),
@@ -467,14 +463,17 @@ function execute(p; dry = false)
 end
 
 const HELP = """
-Paper defaults: julia --project=. run.jl
+Paper defaults: julia --project=. run.jl  (numerical Figures 1 and 3–8)
 Custom figure:  julia --project=. run.jl --figure 3 --snapshots 0,50,200,500 --end-fs 2000
-Both Figure 10 preparations: --figure 10 --end-fs 1000
+Operator distances: --figure 8 --end-fs 1000
+Schematic: --figure 2
+Supplement: --figures S1,S2,S3,S5,S6,S7 --output runs/si
+3 ps endpoints: --figure S4 --output runs/s4
 
---figure N / --figures 2,3,7   Select calculation dependencies, not just rendering
+--figure N / --figures 1,3,7   Run the required stages for the selected figures
 --end-fs T                    Final time in fs for the selected preparations
 --fc-end-fs T --rad-end-fs T   Separate FC and radiation end times
---snapshots a,b,c,d           Four times for one of Figures 3–5 or 7–9
+--snapshots a,b,c,d           Four times for a single snapshot figure
 --fc-snapshots a,b,c,d --rad-snapshots a,b,c,d
 --trajectories N --threads N  Defaults: 10000000 and auto (min(8, Sys.CPU_THREADS))
 --frame-spacing-fs T          Time between saved operators in fs (default 2)
@@ -488,7 +487,7 @@ Custom settings use an isolated runs/custom_<id>/ folder by default. Paper
 defaults use the package folder. Only completed stages with matching receipts are reused.
 """
 
-function parse_options(args; default_figures = collect(2:10))
+function parse_options(args; default_figures = DEFAULT_FIGURES)
     options=Dict{String,String}()
     flags=Set{String}()
     i=1
@@ -529,14 +528,23 @@ function parse_options(args; default_figures = collect(2:10))
     haskey(options, "figure") &&
         haskey(options, "figures") &&
         error("Use --figure or --figures, not both")
-    figures=haskey(options, "figure") ? [parse(Int, options["figure"])] :
-            haskey(options, "figures") ? parse.(Int, split(options["figures"], ',')) :
-            default_figures
-    !isempty(figures) && all(n->2<=n<=10, figures) || error("Figure numbers must be 2-10")
+    figures = if haskey(options, "figure")
+        [figure_id(options["figure"])]
+    elseif haskey(options,"figures")
+        figure_id.(split(options["figures"], ','))
+    else
+        figure_id.(default_figures)
+    end
+    unique!(figures)
+    long_run = "s4" in figures
+    long_run && length(figures) != 1 && error("Run S4 separately at its 3 ps horizon")
     s=load_settings(get(options, "config", joinpath(BASE, "settings.toml")))
-    fc=any(in(figures), (3, 4, 5, 10))
-    rad=any(in(figures), (7, 8, 9, 10))
+    fc=any(in(figures), SNAPSHOTS["fc"]) || "fig8" in figures
+    rad=any(in(figures), SNAPSHOTS["rad"]) || "fig8" in figures
     d=s["dynamics"]
+    if long_run
+        d["fc_end_fs"] = d["rad_end_fs"] = d["frame_spacing_fs"] = 3000.0
+    end
     f=s["figures"]
     for key in ("trajectories", "threads")
         haskey(options, key) && (s["run"][key]=parse(Int, options[key]))
@@ -549,13 +557,14 @@ function parse_options(args; default_figures = collect(2:10))
     end
     haskey(options, "end-fs") && !(fc||rad) && error("This figure has no propagation horizon")
     if haskey(options, "snapshots")
-        length(figures)==1 && only(figures) in (3, 4, 5, 7, 8, 9) ||
-            error("--snapshots is for one of Figures 3–5 or 7–9; use separate snapshot options otherwise")
-        key=only(figures) in (3, 4, 5) ? "fc-snapshots" : "rad-snapshots"
+        length(figures)==1 && only(figures) in (SNAPSHOTS["fc"]..., SNAPSHOTS["rad"]...) ||
+            error("--snapshots requires one snapshot figure")
+        key=only(figures) in SNAPSHOTS["fc"] ? "fc-snapshots" : "rad-snapshots"
         haskey(options, key) && error("Use only one snapshot option for this figure")
         options[key]=options["snapshots"]
     end
-    for (kind, numbers, field) in (("fc", (3,4,5), "fc_end_fs"), ("rad", (7,8,9), "rad_end_fs"))
+    for (kind,numbers) in SNAPSHOTS
+        field=kind*"_end_fs"
         plotted=any(in(figures), numbers)
         key=kind*"-snapshots"
         haskey(options, key) && !plotted && error("--$key requires one of Figures $numbers")
@@ -591,18 +600,15 @@ function parse_options(args; default_figures = collect(2:10))
     # The paper uses a 28 by 210 DVR for the reconstruction and coordinate readout.
     (s["grid"]["nx"], s["grid"]["nphi"])==(28, 210) ||
         error("The paper readout requires the 28 x 210 grid")
-    if 9 in figures && first(f["rad_snapshots_fs"]) == 0
-        error("Figure 9 requires positive times because the excited population vanishes at launch")
-    end
-    reference = paper_settings()
-    if 6 in figures
-        all(k -> s[k] == reference[k], ("model", "grid", "basis", "phonon", "radiation")) ||
-            error("Figure 6 uses fixed vibronic projections. Rebuild them for a different model.")
-    end
+    "s5" in figures && last(f["fc_snapshots_fs"]) >= d["fc_end_fs"] &&
+        error("S5 appends the FC endpoint. Choose four earlier FC snapshots.")
+    any(in(figures), ("s6","s7")) && first(f["rad_snapshots_fs"]) == 0 &&
+        error("S6 and S7 prepend zero. Choose four positive radiation snapshots.")
     config_from_dict(s)
-    custom = !is_paper_settings(s, reference)
+    custom = !is_paper_settings(s)
     identity=digest(Dict("settings"=>s, "figures"=>figures))[1:12]
-    root=get(options, "output", custom ? joinpath(BASE, "runs", "custom_"*identity) : BASE)
+    root = get(options, "output", custom ? joinpath(BASE, "runs", "custom_"*identity) : BASE)
+    isempty(strip(root)) && error("Specify a nonempty output directory")
     (
         settings = s,
         figures = figures,
@@ -612,7 +618,7 @@ function parse_options(args; default_figures = collect(2:10))
     )
 end
 
-function main(args = ARGS; default_figures = collect(2:10))
+function main(args = ARGS; default_figures = DEFAULT_FIGURES)
     options=try
         parse_options(args; default_figures = default_figures)
     catch err
@@ -628,7 +634,7 @@ end
 
 """Check renderer dependencies before numerical work, without installing software."""
 function preflight(figures)
-    if any(n -> n in 3:10, figures)
+    if any(id -> id != "fig1" && id != "fig2", figures)
         check = "import sys; sys.path.insert(0, sys.argv[1]); import matplotlib, numpy, scipy; from display import require_latex; require_latex()"
         cmd = python("-c", check, joinpath(BASE, "plotters"))
         success(pipeline(ignorestatus(Cmd(cmd; dir = BASE)); stdout = devnull)) || error(
@@ -639,11 +645,15 @@ function preflight(figures)
         Sys.which("pdftoppm") === nothing && error("Install Poppler (pdftoppm) for the manuscript PNGs")
         Sys.which("pdftex") === nothing && error("Install TeX (pdftex) for the selected figures")
     end
-    if 2 in figures
+    if "fig2" in figures
+        Sys.which("pdflatex") === nothing && error("Install pdfLaTeX with TikZ for Figure 2")
+        Sys.which("pdftoppm") === nothing && error("Install Poppler for the Figure 2 PNG")
+    end
+    if "fig1" in figures
         env = joinpath(BASE, "plotters")
         cmd = `$(Base.julia_cmd()) --project=$env -e 'using CairoMakie, LaTeXStrings, NPZ'`
         success(pipeline(ignorestatus(cmd); stdout = devnull)) || error(
-            "Install the Figure 2 environment with julia --project=plotters -e 'using Pkg; Pkg.instantiate()'",
+            "Install the Figure 1 environment with julia --project=plotters -e 'using Pkg; Pkg.instantiate()'",
         )
     end
 end

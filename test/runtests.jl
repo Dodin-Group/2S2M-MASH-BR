@@ -4,6 +4,10 @@ using MashBR: Settings, TwoStateTwoMode, Bath, Launch, Readout, PaperWorkflow
 const ROOT = dirname(@__DIR__)
 BLAS.set_num_threads(1)
 
+module Replot
+include("../plot.jl")
+end
+
 module Collector
 include("../scripts/mash_collect.jl")
 end
@@ -29,7 +33,10 @@ end
     for i = 1:2
         @test isequal(archives[i], archives[i+2])
         @test isequal(moments[i], moments[i+2])
-        @test all(isfinite, archives[i][:, end, :])
+        live = isfinite.(archives[i][1,end,:])
+        @test i == 1 ? all(live) : any(live) && !all(live)
+        @test all(isfinite, archives[i][:,end,live])
+        @test all(isnan, archives[i][:,:, .!live])
     end
 end
 
@@ -40,19 +47,30 @@ end
     bad = deepcopy(settings)
     bad["phonon"]["modse_per_channel"] = pop!(bad["phonon"], "modes_per_channel")
     @test_throws ErrorException Settings.config_from_dict(bad)
-    @test PaperWorkflow.parse_options(String[]).figures == collect(2:10)
-    for mask = 1:511  # All nonempty selections of Figures 2–10.
-        figures = [n for n = 2:10 if mask & (1 << (n-2)) != 0]
+    default = PaperWorkflow.parse_options(String[])
+    @test default.figures == ["fig1","fig3","fig4","fig5","fig6","fig7","fig8"]
+    @test Replot.plot_options(String[]).figures == default.figures
+    for mask in 1:255
+        figures = [n for n in 1:8 if mask & (1 << (n-1)) != 0]
         p = PaperWorkflow.make_plan(settings, figures, tempdir())
         @test length(p.stages) == length(unique(s.name for s in p.stages))
-        @test ("structure" in keys(p.signatures)) == (2 in figures)
-        @test ("fc_mash" in keys(p.signatures)) == any(in(figures), (3, 4, 5, 10))
-        @test ("rad_mash" in keys(p.signatures)) == any(in(figures), (7, 8, 9, 10))
-        @test p.operators == (10 in figures)
+        @test haskey(p.signatures,"structure") == (1 in figures)
+        @test haskey(p.signatures,"fc_mash") == any(in(figures), (3,4,5,8))
+        @test haskey(p.signatures,"rad_mash") == any(in(figures), (6,7,8))
+        @test p.operators == (8 in figures)
     end
     single = PaperWorkflow.make_plan(settings, [3], tempdir())
-    full = PaperWorkflow.make_plan(settings, collect(2:10), tempdir())
+    full = PaperWorkflow.make_plan(settings, default.figures, tempdir())
     @test single.signatures["dynamics"] == full.signatures["dynamics"]
+    @test [s.name for s in full.stages if startswith(s.name,"render_")] == "render_" .* default.figures
+    @test PaperWorkflow.requested_views(full,"fc") == ["ci","torsion"]
+    @test PaperWorkflow.requested_views(full,"rad") == ["torsion"]
+    long = PaperWorkflow.parse_options(["--figure","S4"])
+    @test long.settings["dynamics"]["rad_end_fs"] == 3000
+    @test !PaperWorkflow.make_plan(long.settings, long.figures, tempdir()).operators
+    @test PaperWorkflow.parse_options(["--figures","1, S5,1"]).figures == ["fig1","s5"]
+    @test Readout.wigner_times(:fc, [0,20,70,100], 150, [:cis]) == [0,20,70,100,150]
+    @test Readout.wigner_times(:rad, [25,50,100,200], 250, [:ci]) == [0,25,50,100,200]
     @test PaperWorkflow.is_paper_settings(settings)
     mktempdir() do dir
         changed = deepcopy(settings)
@@ -63,18 +81,15 @@ end
         @test occursin("custom_", options.root)
         changed["model"]["lambda"] *= 2
         open(io -> TOML.print(io, changed), config, "w")
-        @test_throws ErrorException PaperWorkflow.parse_options([
-            "--config",
-            config,
-            "--figure",
-            "6",
-        ])
+        @test PaperWorkflow.parse_options(["--config",config,"--figure","6"]).settings["model"] == changed["model"]
     end
-    for (fig, kind) in [(4, "fc"), (5, "fc"), (8, "rad")]
+    for (fig, kind) in [(4, "fc"), (5, "fc"), (7, "rad")]
         options = PaperWorkflow.parse_options(["--figure",string(fig),"--snapshots","0,1,2,3"])
         @test options.settings["figures"][kind*"_snapshots_fs"] == [0,1,2,3]
     end
-    for args in (["--figure", "11"], ["--figure", "9", "--snapshots", "0,1,2,3"],
+    for args in (["--figure","9"], ["--figure","s8"], ["--figures","s4,3"],
+                 ["--figure","s5","--snapshots","0,10,20,150"],
+                 ["--figure","s6","--snapshots","0,10,20,100"],
                  ["--snapshots", "0,1,2,3"], ["--threads", "0"], ["--unknown"])
         @test_throws Exception PaperWorkflow.parse_options(args)
     end
@@ -145,13 +160,6 @@ end
     @test isapprox(tr(rho), original_trace; atol = 1e-12)
 end
 
-@testset "Figure 6 preparation and source operators" begin
-    result = Readout.compute_figure6_operators(joinpath(ROOT, "readout/data/figure6_reference.npz"))
-    @test size(result["matrices"]) == (5, 856, 856)
-    @test all(isfinite, result["matrices"])
-    @test all(isfinite, result["coordinate_panels_signed"])
-end
-
 @testset "Full Wigner slice retains the ground and traces both diabatic sheets" begin
     model = Settings.config_from_dict(Settings.load_settings()).model
     phi = collect(range(0,2pi;length=9))[1:end-1]
@@ -160,10 +168,10 @@ end
     vecs = zeros(32,2)
     vecs[1:8,1] .= 1/sqrt(8)
     vecs[25:32,2] .= 1/sqrt(8)
-    sheets = Readout.ci_vectors(x,phi,vecs,model)
-    @test Readout.ci_kernel(sheets, [1. 0; 0 0]) ≈ [1. 0; 0 0]/(2pi)
-    @test Readout.ci_kernel(sheets, [.75 .1im; -.1im .25]) ≈ [.75 0; 0 .25]/(2pi)
-    @test_throws ErrorException Readout.ci_kernel(sheets, zeros(2,2))
+    sheets = Readout.tuning_vectors(x,phi,vecs,Readout.ci_angle(model))
+    @test Readout.slice_kernel(sheets, [1. 0; 0 0]) ≈ [1. 0; 0 0]/(2pi)
+    @test Readout.slice_kernel(sheets, [.75 .1im; -.1im .25]) ≈ [.75 0; 0 .25]/(2pi)
+    @test_throws ErrorException Readout.slice_kernel(sheets, zeros(2,2))
 end
 
 @testset "Forward tuning Wigner transform" begin
@@ -183,29 +191,23 @@ end
     @test_throws ErrorException Readout.tuning_wigner(nodes,kernels,q,p)
 end
 
-@testset "Torsion at x = 0 and optical conditioning" begin
+@testset "Full-state torsion at x = 0" begin
     @test Readout.fourier_weight.(-3:3) ≈ [-2/(3pi), 0, 2/pi, 1, 2/pi, 0, -2/(3pi)]
     phi = (0:7) .* (2pi/8)
-    # Orthogonal electronic sheets with momenta +1 and -2, with g at index 2.
+    # Orthogonal electronic sheets with momenta +1 and -2.
     V = zeros(ComplexF64,32,2)
     V[1:8,1] = cis.(phi)/sqrt(8)
     V[17:24,2] = cis.(-2phi)/sqrt(8)
-    config = (radiation=(ground_index=2,),)
-    modes = (tuning=false, torsion=true)
-    for kind in (:fc, :rad)
-        w = Readout.wigner_readout([0.,1.],phi,V,config,kind,[1],modes)
-        Readout.record_torsion!(w,[.25 .1im; -.1im .75],1)
-        angles, p, W = Readout.torsional_wigner(phi,w.data["torsion_kernel"])
-        expected = kind == :fc ? .25 .* (p .== 1) .+ .75 .* (p .== -2) : Float64.(p .== 1)
-        @test angles == -90:0.5:269.5
-        @test maximum(abs, 2pi .* W[:,:,1] .- expected) < 1e-12
-    end
+    w = Readout.wigner_readout([0.,1.],phi,V,nothing,[1],[:torsion])
+    Readout.record_wigner!(w,[.25 .1im; -.1im .75],1,nothing)
+    angles, p, W = Readout.torsional_wigner(phi,w.data["torsion_kernel"])
+    expected = .25 .* (p .== 1) .+ .75 .* (p .== -2)
+    @test angles == -90:0.5:269.5
+    @test maximum(abs, 2pi .* W[:,:,1] .- expected) < 1e-12
     # Adjacent rotor modes contribute at odd Fourier order, including a negative lobe.
     psi = (1 .+ im .* cis.(phi)) / 4
     a, k, W = Readout.torsional_wigner(phi, reshape(psi * psi',8,8,1))
     @test 2pi .* W[findfirst(==(2),k),:,1] ≈ (2/(3pi)) .* sind.(a)
-    @test Collector.wigner_branches(:rad,modes) == (:gain,)
-    @test Collector.wigner_branches(:rad,(tuning=true,torsion=true)) == (:dark,:response,:gain)
 end
 
 @testset "Configured optical-ground projection" begin
@@ -246,9 +248,9 @@ end
 if get(ENV, "MASH_BR_SMOKE", "0") == "1"
     @testset "Small end-to-end FC and radiation figures" begin
         mktempdir() do out
-            cmd = `$(Base.julia_cmd()) --project=$ROOT $ROOT/run.jl --figures 3,4,5,6,7,8,9 --trajectories 4000 --threads 2 --end-fs 20 --fc-snapshots 0,5,12,20 --rad-snapshots 5,10,15,20 --output $out`
+            cmd = `$(Base.julia_cmd()) --project=$ROOT $ROOT/run.jl --figures 2,3,4,5,6,7,8,s1,s5,s6,s7 --trajectories 4000 --threads 2 --end-fs 8 --fc-snapshots 0,1,3,5 --rad-snapshots 1,2,5,8 --frame-spacing-fs 4 --output $out`
             @test success(cmd)
-            for file in ("fig$n.pdf" for n in 3:9)
+            for file in [["fig$n.pdf" for n in 2:8]; "s1.pdf"; "s5.pdf"; "s6.pdf"; "s7.pdf"]
                 @test filesize(joinpath(out, "output/paper/figures", file)) > 1000
             end
             @test isfile(joinpath(out, "audit/environment.json"))
@@ -256,7 +258,7 @@ if get(ENV, "MASH_BR_SMOKE", "0") == "1"
     end
 end
 
-@testset "Continuous harmonic FC draws and shared operator control" begin
+@testset "Continuous harmonic FC draws and operator normalisation" begin
     cfg = Settings.load_settings()
     m = Bath.MolecularBath(cfg)
     g = Launch.ground_widths(m)
@@ -280,27 +282,37 @@ end
     start=frames(0)
     raw=Readout.reconstruct!(reader,start)
     @test !iszero(norm(raw))
-    controls=map((2,0)) do firstid
-        (; Y=raw,P=2raw,pilot=Readout.launch_contrast(start,firstid,2),firstid)
-    end
-    @test Readout.reconstruct_controlled!(reader,start,controls) ≈ 2raw
-    @test Readout.reconstruct_controlled!(reader,frames(1),controls) ≈ Readout.reconstruct!(reader,frames(1))
+    padded = Readout.CollectedFrame(start.records, vcat(weights, zeros(4)))
+    @test Readout.reconstruct!(reader,padded) ≈ raw/2
 end
 
-@testset "Launch control leaves MASH trajectories and gain/loss untouched" begin
-    cfg=Settings.load_settings()
-    for kind in (:fc,:rad)
-        n=64
-        X=zeros(kind==:fc ? 8 : 12,7,n)
-        Z=similar(X)
-        init=zeros(8,n)
-        m1=Collector.one_block(cfg,kind,1.,6,collect(0:6),n,1,20260913,X)
-        m2=Collector.one_block(cfg,kind,1.,6,collect(0:6),n,1,20260913,Z;initial=init)
-        @test isequal(m1,m2) && isequal(X,Z)
-        dark=zeros(8,1,n)
-        Collector.one_block(cfg,:fc,1.,0,[0],n,1,20260913,dark;launch_kind=kind)
-        @test init==dark[:,1,:]
+@testset "Direct slices use the full-state trace" begin
+    cfg = Settings.config_from_dict(Settings.load_settings())
+    b = Readout.DirectWigner(cfg,:rad,[0,25,50,100,200],[:cis,:ci,:torsion])
+    centre = (q=[0.,2pi], p=zeros(2))
+    outside = (q=[1.,1.], p=zeros(2))
+    for t in b.frames
+        Readout.bin_wigner!(b,centre,t,1.,1)
+        Readout.bin_wigner!(b,outside,t,1.,1)
+        Readout.bin_wigner!(b,centre,t,-.2,2)
     end
+    z = Readout.wigner_payload([b],2)
+    @test z["mash_trace"] ≈ fill(.9,5)
+    @test all(iszero,z["ci"])
+    @test vec(sum(z["cis"];dims=(1,2))) .* (b.bin_x*b.bin_p*b.dphi) ≈ fill(.8/1.8,5)
+    @test vec(sum(z["torsion"];dims=(1,2))) .* (b.dx*b.dphi) ≈ fill(.8/1.8,5)
+end
+
+@testset "Wigner binning preserves the optical trajectories" begin
+    cfg = Settings.load_settings()
+    cfg["figures"]["rad_snapshots_fs"] = [1.,2.,4.,6.]
+    saved = collect(0:6)
+    bins = Readout.DirectWigner(Settings.config_from_dict(cfg),:rad,saved,[:ci,:cis,:torsion])
+    a = zeros(12,7,64)
+    z = similar(a)
+    m1 = Collector.one_block(cfg,:rad,1.,6,saved,64,1,20260913,a)
+    m2 = Collector.one_block(cfg,:rad,1.,6,saved,64,1,20260913,z;bins)
+    @test isequal(m1,m2) && isequal(a,z)
 end
 
 @testset "Mannouch–Kelly adiabatic preparation" begin
@@ -308,10 +320,26 @@ end
     for dp in (1.0,0.6)
         cfg["radiation"]["mash_delta_p"]=dp
         m=Bath.MolecularBath(cfg)
-        for q in ((0.,0.),(-1.,0.1),(1.,1.7))
-            k,d=TwoStateTwoMode.molecular_terms(m,q)
-            b=Launch.radiative_bloch(m,q)
-            @test collect(Bath.MASH.diab_to_ad(b,k,d)) ≈ [sqrt(1-dp^2),0.,-dp]
+        t=Bath.MASH.Workspace(m)
+        rng=Xoshiro(81)
+        u=sqrt(1-dp^2)
+        for _ in 1:64
+            wp,wc=Launch.radiative_launch_mash!(t,m,rng)
+            side=t.spin[3]>0 ? 1. : -1.
+            # SI Eq. (S14) for nuclear and coherence observables, in the measure dOmega/(4pi).
+            @test wp ≈ 2*(abs(t.spin[3])*(1-dp*side)+u*t.spin[1])
+            @test wc ≈ 2*(1-dp*side)+3u*t.spin[1]
+            dp==1 && side>0 && @test wp==0 && wc==0
+            # The spin average recovers the prepared state in the trajectory's own adiabatic basis.
+            total=zeros(4)
+            for h in (-1,1), z in (-1,1), j in 0:3
+                s=h*(1+z/sqrt(3))/2
+                t.spin=(sqrt(1-s^2)*cospi(j/2),sqrt(1-s^2)*sinpi(j/2),s)
+                total .+= Bath.MASH.formal_components(t,Bath.MASH.initial_weights(t.spin,Launch.radiative_bloch(m))...)./16
+            end
+            b=Bath.MASH.diab_to_ad((2total[3],-2total[4],total[1]-total[2]),t.diabatic_half_gap,t.diabatic_coupling)
+            @test total[1]+total[2] ≈ 1
+            @test collect(b) ≈ [u,0.,-dp] atol=1e-12
         end
     end
     cfg["radiation"]["mash_delta_p"]=1.1
@@ -324,41 +352,10 @@ end
     launch = (; c, rho=c*c')
     expected = abs2(sum(c))/real(tr(launch.rho))
     @test expected > 0
-    @test real(Readout.ci_kernel(sheets,launch.rho; launch)[1]) ≈ expected rtol=1e-14
+    @test real(Readout.slice_kernel(sheets,launch.rho; launch)[1]) ≈ expected rtol=1e-14
     # A second component must survive the same evaluation even when the initial tail is tiny.
     mixed = 0.6launch.rho + 0.2I
-    @test real(Readout.ci_kernel(sheets,mixed; launch)[1]) ≈ 0.4
+    @test real(Readout.slice_kernel(sheets,mixed; launch)[1]) ≈ 0.4
     signed = ComplexF64[0.6 im; -im 0.4]
-    @test Readout.ci_kernel(sheets,signed)[1] ≈ 1.0
-end
-
-@testset "Shared launch control from physical FC and radiation draws" begin
-    # Small, even phi grid without reflection-fixed nodes.
-    cfg=Settings.load_settings()
-    grid=cfg["grid"]
-    grid["nx"],grid["nphi"],grid["x_lo"],grid["x_hi"]=3,6,-1.,1.
-    x=[-1.,0.,1.]
-    phi=collect(-pi/2:pi/3:7pi/6)
-    V=zeros(36,2)
-    V[[7,10],1].=inv(sqrt(2))
-    V[[25,28],2].=inv(sqrt(2))
-    b=Dict("x"=>x,"phi"=>phi,"vecs"=>V)
-    rd=Readout.BinnedReadout(Readout.GridWigner(x,phi;batch_q=2),V)
-    for (kind,dp) in ((:fc,1.),(:rad,1.),(:rad,0.6))
-        cfg["radiation"]["mash_delta_p"]=dp
-        z=zeros(8,128)
-        a=zeros(8,2,128)
-        Collector.one_block(cfg,:fc,1.,1,[0,1],128,1,20260913,a;launch_kind=kind,initial=z)
-        ctrl=Readout.launch_control(rd,z,b,cfg,kind)
-        for i in 1:2
-            r=Readout.compact_records(a,1,i,cfg)
-            f=Readout.CollectedFrame(collect(reinterpret(Readout.CompactRecord,r)),a[5,1,:]+a[6,1,:])
-            got=Readout.reconstruct_controlled!(rd,f,ctrl)
-            @test ishermitian(got) && all(isfinite,got)
-            if i==1
-                @test all(c->Readout.launch_slope(f,c)≈1.,ctrl)
-                @test got ≈ (ctrl[1].P+ctrl[2].P)/2 atol=1e-13
-            end
-        end
-    end
+    @test Readout.slice_kernel(sheets,signed)[1] ≈ 1.0
 end

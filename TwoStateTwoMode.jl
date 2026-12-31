@@ -109,25 +109,7 @@ end
     ((v0-v1)/2, m.lambda*x)
 end
 
-"""Analytic ground vacuum and normalised FC packet for the fixed operator input.
-
-x_points/phi_points are flattened grid coordinates. Angles are measured from cis.
-The vacuum retains its continuum normalisation. FC is normalised on the grid.
-These packets are independent of the coupled DVR ground eigenvector.
-"""
-function operator_reference_packets(model, x_points, phi_points, area)
-    # Figure 6 constructs the two harmonic packets directly on the DVR grid.
-    massx, massphi = 1/model["inverse_mass_x"], 1/model["inverse_mass_phi"]
-    wx = sqrt((model["omega_x"]-2model["lambda"]^2/(model["E1"]-model["E0"]))/massx)
-    wp = sqrt(model["W0"]/(2massphi))
-    sx, sp = sqrt(1/(2massx*wx)), sqrt(1/(2massphi*wp))
-    vacuum = exp.(-x_points .^ 2/(4sx^2) .- phi_points .^ 2/(4sp^2))*sqrt(area/(2pi*sx*sp))
-    fc_packet = exp.(-x_points .^ 2/2 .- phi_points .^ 2/(4sp^2))
-    fc_packet ./= norm(fc_packet)
-    (; vacuum, fc_packet, sx, sp)
-end
-
-# Resolve both reflection parities for Figure 2 and positive parity for the propagated vibronic
+# Resolve both reflection parities for Figure 1 and positive parity for the propagated vibronic
 # states.
 
 """
@@ -283,7 +265,7 @@ function compute_structural_basis(config::StudyConfig)
     return _basis_from_eigenpairs(model, eigenpairs, count, :all)
 end
 
-"""Solve the positive-parity dynamics sector without computing Figure 2's spectrum."""
+"""Solve the positive-parity dynamics sector without computing Figure 1's spectrum."""
 function compute_dynamic_basis(config::StudyConfig)
     model, H = _build_full_dvr_hamiltonian(config)
     permutation =
@@ -307,7 +289,7 @@ function electronic_weights(basis::VibronicBasis)
 end
 
 # Choose C near the crossing energy on the sampled torsional grid and U relative to the upper-surface
-# maximum. Save one-based U/C/L indices and the x=0 cuts for Figure 2.
+# maximum. Save one-based U/C/L indices and the x=0 cuts for Figure 1.
 function representative_ucl_states(config::StudyConfig, basis::VibronicBasis)
     p = config.model
     phi = basis.phi
@@ -360,7 +342,7 @@ function state_density(basis::VibronicBasis, state::Int)
 end
 
 # Save the Hamiltonian parameters, grid, eigenpairs, sheet weights and accuracy checks together. The
-# structural basis also carries the three Figure 2 states and potential cuts.
+# structural basis also carries the three Figure 1 states and potential cuts.
 function basis_payload(config::StudyConfig, basis::VibronicBasis; purpose::String)
     weights = electronic_weights(basis)
     payload = Dict{String,Any}(
@@ -527,11 +509,11 @@ function quantum_runtime(config::StudyConfig, basis::VibronicBasis)
     )
 end
 
-# Assemble the numerical input for the vibronic eigenstructure in Figure 2.
+# Assemble the numerical input for the vibronic eigenstructure in Figure 1.
 
 const EV_TO_WAVENUMBER_MANUSCRIPT = 8065.544005
 
-# Save torsional marginals, local S1 fractions and three coordinate densities for Figure 2.
+# Save torsional marginals, local S1 fractions and three coordinate densities for Figure 1.
 # Express the potential cuts and energy levels in inverse centimetres.
 function eigenstructure_plot_payload(config::StudyConfig, basis::VibronicBasis)
 
@@ -630,6 +612,5 @@ export TwoStateTwoModeParams,
     sheet_populations,
     quantum_yield_curve,
     quantum_runtime,
-    eigenstructure_plot_payload,
-    operator_reference_packets
+    eigenstructure_plot_payload
 end

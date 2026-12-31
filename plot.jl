@@ -1,12 +1,12 @@
 # Render saved figures with plot.jl [numbers] [--output RUN].
-# Use --recompute-metric to recalculate Figure 10 distances from retained operators.
+# Use --recompute-metric to recalculate Figure 8 distances from retained operators.
 using MashBR: Readout, PaperWorkflow
 using .Readout, LinearAlgebra, NPZ, TOML
 const BASE = @__DIR__
 const RUN = get(ENV, "MASH_BR_RUN_ROOT", BASE)
 
 function plot_options(args)
-    figures = Int[]
+    figures = String[]
     output = scale = nothing
     recompute = false
     i = 1
@@ -24,22 +24,21 @@ function plot_options(args)
             isnothing(scale) || scale == mode || error("Choose one colour-scale mode")
             scale = mode
         else
-            n = tryparse(Int, arg)
-            n !== nothing && 2 <= n <= 10 || error("Expected figure 2-10 or a recognised option, got $arg")
-            push!(figures, n)
+            push!(figures, PaperWorkflow.figure_id(arg))
         end
         i += 1
     end
-    isempty(figures) && (figures = recompute ? [10] : collect(2:10))
-    (; figures, root = something(output, RUN), recompute, scale)
+    isempty(figures) && (figures = recompute ? ["fig8"] : PaperWorkflow.DEFAULT_FIGURES)
+    recompute && !("fig8" in figures) && error("--recompute-metric requires Figure 8")
+    (; figures = unique(figures), root = something(output, RUN), recompute, scale)
 end
 
-"""Re-evaluate Figure 10 from saved operators, without trajectories or reconstruction."""
+"""Re-evaluate Figure 8 from saved operators, without trajectories or reconstruction."""
 function recompute_metric(root = RUN)
     BLAS.set_num_threads(Threads.nthreads())
     started = time()
-    original = joinpath(root, "output/paper/derived/figure10_records")
-    records = joinpath(root, "output/paper/derived/figure10_recomputed_metrics")
+    original = joinpath(root, "output/paper/derived/figure8_records")
+    records = joinpath(root, "output/paper/derived/figure8_recomputed_metrics")
     raw = joinpath(root, "output/paper/raw")
     for kind in ("fc", "rad")
         # Read the optical-ground index from the saved radiative preparation.
@@ -75,9 +74,9 @@ function recompute_metric(root = RUN)
         end
     end
     metric_seconds = time() - started
-    payload = prepare_figure10_plot(
+    payload = prepare_figure8_plot(
         records,
-        joinpath(root, "audit/figure10_config.json"),
+        joinpath(root, "audit/figure8_config.json"),
         joinpath(root, "output/paper/figures"),
     )
     write_json(
@@ -92,7 +91,7 @@ function recompute_metric(root = RUN)
 end
 
 """Render selected figure numbers from saved payloads, without numerical recalculation."""
-function plot_figures(figures = 2:10; root = RUN)
+function plot_figures(figures = PaperWorkflow.DEFAULT_FIGURES; root = RUN)
     PaperWorkflow.preflight(figures)
     output = joinpath(root, "output/paper/figures")
     environment = Dict(
@@ -102,15 +101,11 @@ function plot_figures(figures = 2:10; root = RUN)
     )
     mkpath(environment["MPLCONFIGDIR"])
     for figure in figures
-        if haskey(PaperWorkflow.WIGNER_VIEWS, figure)
-            kind, view = PaperWorkflow.WIGNER_VIEWS[figure]
-            # Rebuild a missing Wigner payload from the saved kernels.
-            if !isfile(joinpath(output, "$(kind)_$view.npz"))
-                Readout.prepare_wigner_plot(joinpath(root, "output"), kind, output; torsion = view == "torsion")
-            end
+        if haskey(PaperWorkflow.WIGNER_VIEWS, figure) && !isfile(joinpath(output, "$figure.npz"))
+            Readout.prepare_wigner_plot(joinpath(root, "output"), figure, output)
         end
-        println("Rendering Figure ", figure)
-        command = PaperWorkflow.plot_command(figure, output)
+        println("Rendering ", figure)
+        command = PaperWorkflow.plot_command(figure)
         run(addenv(Cmd(command; dir = BASE), environment...))
     end
 end
