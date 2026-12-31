@@ -1,8 +1,12 @@
+# Generated calculations and run records
 /output/
 /runtime/
 /audit/
 /runs/
+
+# Local environment and caches
 /.venv/
 **/__pycache__/
 *.py[cod]
+
 .DS_Store

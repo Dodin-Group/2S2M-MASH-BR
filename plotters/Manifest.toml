@@ -1,3 +1,4 @@
+# Julia environment for rendering the vibronic eigenstructure with CairoMakie.
 # This file is machine-generated - editing it directly is not advised
 
 julia_version = "1.12.6"

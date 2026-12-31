@@ -1,4 +1,4 @@
-"""Render Figure 3 from its saved FC density and yield payload."""
+"""Render Figure 3 from the saved Franck–Condon densities and conditioned yield."""
 
 from dynamics import main
 

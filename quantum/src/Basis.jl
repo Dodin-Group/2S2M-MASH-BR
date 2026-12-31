@@ -21,8 +21,7 @@ function reflection_permutation(phi::AbstractVector, phi_lo::Real, phi_hi::Real)
 end
 
 
-# Build the isometries for the two reflection sectors. A reflection-fixed node belongs to the positive
-# sector only.
+# Nodes fixed by reflection contribute only to the even sector.
 function parity_sector_transforms(permutation::AbstractVector{<:Integer})
     dimension = length(permutation)
 

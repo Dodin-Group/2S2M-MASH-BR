@@ -1,5 +1,7 @@
-# Model 1 / Model 2 signed reference PNG. RGB8 triplets at 257 equally spaced signed positions from -1 to +1; row 128 (zero-based) represents zero.
-# Median of the two aligned colour-bar interiors; nearest uncontaminated samples used at the endpoints.
+# Signed Wigner palette sampled at 257 equally spaced positions from -1 to +1.
+# Index 128 represents zero. The renderer sets its colour in wigner.py.
+# RGB values are medians of the two aligned reference colour bars (Model 1 and Model 2).
+# The endpoints use the nearest uncontaminated samples.
 # red,green,blue
 87,0,140
 87,0,140

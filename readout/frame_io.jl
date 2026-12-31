@@ -21,7 +21,7 @@ function compact_records(a::AbstractArray{Float64,3}, first::Int, frame::Int, co
     buffer=Vector{UInt64}(undef, 4size(a, 3))
     used=0
     @inbounds for j in axes(a, 3)
-        # Unilluminated trajectories have no optical contribution before their sampled insertion time.
+        # Skip trajectories whose sampled optical insertion lies after this frame.
         isnan(a[1, frame, j]) && continue
         qx=round(Int, (a[1, frame, j]-x0)/(dx/2))
         # Keep only tuning-coordinate midpoints inside the DVR reconstruction domain.

@@ -4,9 +4,8 @@ Any number of nuclear coordinates (open interval -> sinc DVR, periodic angle
 -> Fourier DVR) and any number of electronic states with a diabatic
 potential sampled on the grid.
 
-Grid storage: with coordinates (x, phi) the flat index is
-(ix - 1) * Nphi + ip. The last coordinate varies fastest, and the
-electronic index is the slowest (block) index of the assembled Hamiltonian.
+For coordinates (x, phi), the flat index is (ix - 1) * Nphi + ip.
+The torsional index varies fastest within each electronic block.
 """
 module DVRCore
 

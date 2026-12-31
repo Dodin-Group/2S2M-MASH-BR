@@ -104,6 +104,7 @@ The factor 2 converts the published dOmega/(2pi) measure to the probability
 measure dOmega/(4pi). These signed weights stay fixed between source insertions.
 """
 @inline function initial_weights(s, a; trace = 1.0)
+    # The input Bloch vector a and sampled spin s must use the same local adiabatic basis.
     # Averaging the weighted electronic kernel over the sphere recovers the launch operator.
     # Mannouch and Richardson, Eq. (32), doi:10.1063/5.0139734.
     coherence = a[1]*s[1]+a[2]*s[2]

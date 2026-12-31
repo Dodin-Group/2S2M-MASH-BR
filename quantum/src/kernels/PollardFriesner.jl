@@ -4,7 +4,7 @@ Pollard--Friesner Bloch-Redfield engine in a supplied energy eigenbasis.
 Real coupling matrices and real one-sided bath-correlation transforms build
 the factors used by the full nonsecular phonon Redfield action, without storing a
 four-index Redfield tensor. No molecular model or bath spectrum is assumed.
-Bplus/pi is the supplied correlation transform in the same energy units as energies.
+Bplus/pi is the supplied correlation transform in the units of the input energies.
 
 The same factors give SBR population rates and independent coherence decay.
 SBR populations use RK4 here. The full phonon BR right-hand side is passed to

@@ -112,7 +112,7 @@ function event_segment!(traj, model, stepper, dt, depth)
         copyto!(stepper.q0, traj.q)
         copyto!(stepper.p0, traj.p)
         state=(traj.spin, traj.diabatic_half_gap, traj.diabatic_coupling, traj.adiabatic_half_gap)
-        # Test the incoming surface first. A step with no sign change in Sz needs no hop.
+        # Propagate on the incoming surface and bracket a hop if the endpoint changes hemisphere.
         coeff=remaining==stepper.dt ? stepper.coeff :
               flow!(stepper.trial_coeff, stepper.split, remaining)
         smooth_step!(traj, model, remaining, active, coeff)

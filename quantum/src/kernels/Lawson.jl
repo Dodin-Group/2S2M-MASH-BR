@@ -3,9 +3,8 @@ Fourth-order Lawson scheme in the retained vibronic eigenbasis.
 The caller supplies the complete Schrodinger-picture rhs!(drho,rho).
 dissipative_rhs! removes its Hamiltonian commutator internally. Elementwise
 phases handle that term analytically, while reusable buffers hold the four
-RK4 stages of the remainder. Here omega contains
-energy gaps in eV and dt is in hbar/eV units. Exact coherent phases do not
-remove timestep error in the dissipative remainder.
+RK4 stages of the remainder. The energy gaps in omega are in eV and dt is
+in hbar/eV. The dissipative step still has a finite timestep error.
 """
 module LawsonDriver
 

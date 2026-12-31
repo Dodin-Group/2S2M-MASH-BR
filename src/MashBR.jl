@@ -1,7 +1,7 @@
 """Numerical implementation and dependency planning for the 2S2M study."""
 module MashBR
 
-# Load the same physics modules for individual figures and the combined paper run.
+# Individual figures and the full paper run share these modules.
 include("../settings.jl")
 include("../TwoStateTwoMode.jl")
 include("../bath.jl")
