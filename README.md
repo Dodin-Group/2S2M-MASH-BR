@@ -2,7 +2,7 @@
 
 Code for comparing coordinate space wavepacket dynamics for the two-state, two-mode model of retinal photoisomerisation, obtained through Bloch-Redfield master equation approaches and through the mapping approach to surface hopping (MASH). The repository reproduces Figures 1 and 3–8 of the study:
 
-**Nonclassicality and noise-induced coherences in coordinate-resolved vibronic motion**
+**Nonclassicality and noise-induced coherences in coordinate-resolved vibronic motion** ([arXiv:2612.51159](https://arxiv.org/abs/2612.51159))
 
 All numerical calculations in Julia, figures use CairoMakie and matplotlib.
 

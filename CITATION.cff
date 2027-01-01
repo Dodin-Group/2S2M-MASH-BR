@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "Please cite this code and the accompanying study when using these calculations."
+message: "Please cite this code and the accompanying study (https://arxiv.org/abs/2612.51159) when using these calculations."
 type: software
 title: "2S2M MASH-BR"
 version: 0.1.0
